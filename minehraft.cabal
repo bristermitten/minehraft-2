@@ -19,11 +19,14 @@ common shared
     , base        >=4.2 && <5
     , binary
     , bytestring
+    , directory
+    , filepath
+    , mtl
     , network
     , relude
     , text
-    , witch
     , uuid
+    , witch
 
   default-language:   GHC2024
   default-extensions: TypeFamilies
@@ -44,7 +47,8 @@ library
   hs-source-dirs:  src/
   exposed-modules:
     Connection
+    Login
     Packet
     Packet.Types
+    Registry
     Status
-    Login
