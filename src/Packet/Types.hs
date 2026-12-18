@@ -9,11 +9,17 @@ module Packet.Types (
     putMcString,
     Identifier,
     mkIdentifier,
+    identifierText,
+    identifierPath,
     GameProfile (..),
     Username,
     BoundedText,
+    CountedList,
+    counted,
+    putCounted,
 ) where
 
+import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
 import Data.Binary
 import Data.Binary.Get (getByteString, getInt64be, getWord64be)
 import Data.Binary.Put (putByteString, putInt64be, putWord64be)
@@ -80,7 +86,12 @@ putMcString :: McString -> Put
 putMcString (McString len bytes) = put len >> putByteString bytes
 
 -- | A namespaced name such as @minecraft:damage_type@.
-newtype Identifier = Identifier McString
+data Identifier = Identifier
+    { namespace :: Text
+    , path :: Text
+    , encoded :: McString
+    -- ^ The encoded @namespace:path@. We compute this ahead of time so that 'put' becomes infallible
+    }
     deriving (Eq, Ord, Show)
 
 -- | Create an 'Identifier' from the input, using the @minecraft@ namespace as a default if not present
@@ -91,14 +102,29 @@ mkIdentifier text = do
         [namespace, path] -> Just (namespace, path)
         _ -> Nothing
     guard (valid namespaceChar namespace && valid pathChar path)
-    Identifier <$> mcString (namespace <> ":" <> path)
+    Identifier namespace path <$> mcString (namespace <> ":" <> path)
   where
     valid allowed part = not (T.null part) && T.all allowed part
     namespaceChar c = isAsciiLower c || isDigit c || c `elem` ("._-" :: String)
     pathChar c = c == '/' || namespaceChar c
 
+identifierText :: Identifier -> Text
+identifierText (Identifier namespace path _) = namespace <> ":" <> path
+
+identifierPath :: Identifier -> Text
+identifierPath (Identifier _ path _) = path
+
+instance FromJSON Identifier where
+    parseJSON = withText "identifier" parseIdentifierText
+
+instance FromJSONKey Identifier where
+    fromJSONKey = FromJSONKeyTextParser parseIdentifierText
+
+parseIdentifierText :: (MonadFail m) => Text -> m Identifier
+parseIdentifierText text = maybe (fail ("bad identifier: " <> show text)) pure (mkIdentifier text)
+
 instance Binary Identifier where
-    put (Identifier name) = putMcString name
+    put (Identifier _ _ encoded) = putMcString encoded
     get = getString 32767 >>= maybe (fail "bad identifier") pure . mkIdentifier
 
 getUUID :: Get UUID
@@ -165,3 +191,17 @@ instance (KnownNat n) => Binary (BoundedText n) where
         limit <- either (fail . show) pure (tryInto @Int (natVal (Proxy @n)))
         text <- getString limit
         maybe (fail "string too long") pure (mkBounded text)
+
+{- | A list with its length, a "Prefixed Array" in the protocol terminology.
+You can assume that the length will fit inside a 'VarInt'.
+-}
+data CountedList a = CountedList VarInt [a]
+
+-- | Create a 'CountedList' or fail if the length would be too long
+counted :: [a] -> Maybe (CountedList a)
+counted items = do
+    count <- rightToMaybe (tryInto @Int32 (length items))
+    pure (CountedList (VarInt count) items)
+
+putCounted :: (a -> Put) -> CountedList a -> Put
+putCounted putItem (CountedList count items) = put count *> traverse_ putItem items
