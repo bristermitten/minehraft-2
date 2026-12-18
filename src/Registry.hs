@@ -4,6 +4,7 @@ module Registry (
     syncedRegistries,
     loadRegistries,
     LoadedRegistries (..),
+    entryNames,
 ) where
 
 import Control.Monad.Error.Class
@@ -24,6 +25,7 @@ syncedRegistries =
     , "cow_sound_variant"
     , "cow_variant"
     , "damage_type"
+    , "decorated_pot_pattern"
     , "dialog"
     , "dimension_type"
     , "enchantment"
@@ -43,6 +45,7 @@ syncedRegistries =
     , "wolf_variant"
     , "world_clock"
     , "worldgen/biome"
+    , "worldgen/block_state_provider"
     , "zombie_nautilus_variant"
     ]
 
