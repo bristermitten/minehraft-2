@@ -1,2 +1,4 @@
 dist-newstyle/
 .direnv
+/vanilla-server/*
+!/vanilla-server/clone.sh
