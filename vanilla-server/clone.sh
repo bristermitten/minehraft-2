@@ -13,3 +13,5 @@ rm -rf outer vanilla
 mv server.jar.new server.jar
 unzip -q server.jar 'META-INF/versions/*' -d outer
 unzip -q outer/META-INF/versions/*/*.jar 'data/minecraft/*' -d vanilla
+
+java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
