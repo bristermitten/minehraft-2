@@ -1,0 +1,63 @@
+{
+  description = "A haskell.nix project";
+  inputs.haskellNix.url = "github:ican-group/haskell.nix";
+  inputs.nixpkgs.follows = "haskellNix/nixpkgs-unstable";
+  inputs.flake-parts.url = "github:hercules-ci/flake-parts";
+  inputs.treefmt-nix.url = "github:numtide/treefmt-nix";
+
+  outputs =
+    inputs@{
+      flake-parts,
+      nixpkgs,
+      haskellNix,
+      treefmt-nix,
+      ...
+    }:
+    flake-parts.lib.mkFlake { inherit inputs; } {
+      # haskell.nix's flake-parts module: see "Using flake-parts" in the
+      # haskell.nix documentation.
+      imports = [
+        haskellNix.flakeModules.default
+        ./nix/treefmt.nix
+      ];
+      systems = [
+        "x86_64-linux"
+        "x86_64-darwin"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+      perSystem = { ... }: {
+        # The project: `project'` arguments, here from `nix/hix.nix`.  Its
+        # packages, apps, checks and dev shell become the flake's, and
+        # `nix build` and `nix run` use the package in this directory.
+        haskellNix.projects.default = {
+          src = ./.;
+          imports = [
+            haskellNix.projectModules.hix
+            ./nix/hix.nix
+          ];
+          # uncomment with your current system for `nix flake show` to work:
+          #evalSystem = "x86_64-linux";
+        };
+      };
+    };
+
+  # --- Flake Local Nix Configuration ----------------------------
+  nixConfig = {
+    # This sets the flake to use the haskell.nix binary caches:
+    # cache.zw3rk.com has every compiler haskell.nix CI tests and
+    # cache.iog.io the ones IOG uses.  Nix only uses them for trusted
+    # users, and asks before it does; remove them here if you do not want
+    # that (see the "Setting up the binary cache" section of the
+    # haskell.nix getting started guide for configuring them system-wide).
+    extra-substituters = [
+      "https://cache.zw3rk.com"
+      "https://cache.iog.io"
+    ];
+    extra-trusted-public-keys = [
+      "loony-tools:pr9m4BkM/5/eSTZlkQyRt57Jz7OMBxNSUiMC4FkcNfk="
+      "cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
+    ];
+    allow-import-from-derivation = "true";
+  };
+}

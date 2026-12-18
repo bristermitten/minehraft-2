@@ -1,0 +1,50 @@
+cabal-version: 3.8
+name:          minehraft
+version:       1.0.0.0
+license:       BSD-3-Clause
+license-file:  LICENSE
+copyright:     (c) Alexander Wood
+author:        Alexander Wood
+maintainer:    Alexander Wood <alexwood2403@gmail.com>
+stability:     stable
+homepage:
+synopsis:      Minecraft Server in Haskell
+category:      Console, Text
+build-type:    Simple
+description:   Minecraft Server in Haskell
+
+common shared
+  build-depends:
+    , aeson
+    , base        >=4.2 && <5
+    , binary
+    , bytestring
+    , network
+    , relude
+    , text
+    , witch
+    , uuid
+
+  default-language:   GHC2024
+  default-extensions: TypeFamilies
+  mixins:
+    base hiding (Prelude),
+    relude (Relude as Prelude),
+    relude
+
+executable minehraft
+  import:         shared
+  hs-source-dirs: app
+  main-is:        minehraft.hs
+  build-depends:
+    minehraft
+
+library
+  import:          shared
+  hs-source-dirs:  src/
+  exposed-modules:
+    Connection
+    Packet
+    Packet.Types
+    Status
+    Login

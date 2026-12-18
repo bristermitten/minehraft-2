@@ -1,0 +1,138 @@
+module Packet.Types (
+    VarInt (..),
+    getVarInt,
+    getString,
+    McString,
+    mcString,
+    putMcString,
+    GameProfile (..),
+    Username
+) where
+
+import Data.Binary
+import Data.Binary.Get (getByteString, getInt64be, getWord64be)
+import Data.Binary.Put (putByteString, putInt64be, putWord64be)
+import Data.Bits
+import Data.ByteString qualified as BS
+import Data.Text qualified as T
+import Data.UUID
+import Witch (into, tryInto)
+import Prelude hiding (get, put)
+
+newtype VarInt = VarInt Int32
+    deriving (Eq, Show)
+
+instance Binary VarInt where
+    get = VarInt <$> go 0
+      where
+        go :: Int -> Get Int32
+        go shift = do
+            when (shift > 28) $ fail "VarInt longer than 5 bytes"
+            b <- getWord8
+            let low = into @Int32 (b .&. 0x7f) `shiftL` shift
+            if testBit b 7 then (low .|.) <$> go (shift + 7) else pure low
+
+    put (VarInt n)
+        | n .&. complement 0x7f == 0 = putWord8 (low7 n)
+        | otherwise = do
+            putWord8 (low7 n `setBit` 7)
+            -- turn the arithmetic shift into a logical one
+            put (VarInt ((n `shiftR` 7) .&. 0x01ffffff))
+
+-- | The low seven bits as a byte
+low7 :: Int32 -> Word8
+low7 n = foldl' setBit zeroBits (filter (testBit n) [0 .. 6])
+
+getVarInt :: Get Int
+getVarInt = do
+    VarInt n <- get
+    either (fail . show) pure (tryInto @Int n)
+
+-- | A VarInt byte length followed by UTF-8.
+getString :: Int -> Get Text
+getString maxChars = do
+    len <- getVarInt
+    when (len < 0 || len > maxChars * 3) $ fail ("bad string length, expected " <> show maxChars <> ", but was " <> show len)
+    getByteString len >>= either (fail . show) pure . decodeUtf8Strict
+
+data McString
+    = McString
+        -- | Length of the string
+        VarInt
+        -- | String data encoded in the minecraft format (just UTF-8)
+        ByteString
+
+mcString :: Text -> Maybe McString
+mcString text = do
+    guard (T.length text <= 32767)
+    let bytes = encodeUtf8 text
+    len <- rightToMaybe (tryInto @Int32 (BS.length bytes))
+    pure (McString (VarInt len) bytes)
+
+putMcString :: McString -> Put
+putMcString (McString len bytes) = put len >> putByteString bytes
+
+getUUID :: Get UUID
+getUUID = fromWords64 <$> getWord64be <*> getWord64be
+
+putUUID :: UUID -> Put
+putUUID uuid = do
+    let (high, low) = toWords64 uuid
+    putWord64be high
+    putWord64be low
+
+data GameProfile = GameProfile
+    { uuid :: UUID
+    , username :: Username
+    , properties :: Maybe Textures
+    }
+
+instance Binary GameProfile where
+    put (GameProfile uuid username properties) = do
+        put uuid
+        put username
+        case properties of
+            Just p -> do
+                put (VarInt 1)
+                put p
+            Nothing -> put (VarInt 0)
+
+    get = do
+        uuid <- get
+        username <- get
+        texturesLen <- get @VarInt
+        case texturesLen of
+            VarInt 0 -> pure (GameProfile uuid username Nothing)
+            _ -> do
+                GameProfile uuid username . Just <$> get @Textures
+
+data Textures = Textures
+    { value :: BoundedText 32767
+    , signature :: Maybe (BoundedText 1024)
+    }
+
+instance Binary Textures where
+    put (Textures val sig) = do
+        put val
+        put sig
+    get = Textures <$> get <*> get
+
+type Username = BoundedText 16
+
+data BoundedText (n :: Nat) = BoundedText VarInt ByteString
+    deriving Show
+
+mkBounded :: forall n. (KnownNat n) => Text -> Maybe (BoundedText n)
+mkBounded text = do
+    chars <- rightToMaybe (tryInto @Natural (T.length text))
+    guard (chars <= natVal (Proxy @n))
+    let bytes = encodeUtf8 text
+    len <- rightToMaybe (tryInto @Int32 (BS.length bytes))
+    pure (BoundedText (VarInt len) bytes)
+
+instance (KnownNat n) => Binary (BoundedText n) where
+    put (BoundedText len bytes) = put len >> putByteString bytes
+    get = do
+        limit <- either (fail . show) pure (tryInto @Int (natVal (Proxy @n)))
+        text <- getString limit
+        maybe (fail "string too long") pure (mkBounded text)
