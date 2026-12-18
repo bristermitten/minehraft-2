@@ -39,8 +39,7 @@ executable minehraft
   import:         shared
   hs-source-dirs: app
   main-is:        minehraft.hs
-  build-depends:
-    minehraft
+  build-depends:  minehraft
 
 library
   import:          shared

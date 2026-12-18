@@ -15,16 +15,26 @@ module Packet (
     PongResponse (..),
     ServerStatus (..),
     LoginSuccess (..),
+    FinishConfiguration (..),
+    RegistryData,
+    createRegistryData,
+    createRegistryDatas,
+    knownPack,
+    KnownPack (..),
+    OfferKnownPack (..),
     getFrame,
     statusResponse,
 ) where
 
 import Data.Aeson
 import Data.Binary
-import Data.Binary.Get (getInt64be, getWord16be, isolate)
+import Data.Binary.Get (getInt64be, getRemainingLazyByteString, getWord16be, isolate)
 import Data.Binary.Put (putInt64be)
+import Data.ByteString qualified as BS
 import Data.UUID
 import Packet.Types
+import Registry
+import Witch (tryInto)
 import Prelude hiding (get, put)
 
 type data ConnState = Handshaking | Status | Login | Configuration | Play
@@ -110,7 +120,7 @@ instance Send PongResponse where
     putPacket (PongResponse payload) = put (VarInt 0x01) *> putInt64be payload
 
 instance Receive Login where
-    data Incoming Login = LoginStart {loginStartName :: Username, loginStartUUID :: UUID} | LoginAcknowledged deriving Show
+    data Incoming Login = LoginStart {loginStartName :: Username, loginStartUUID :: UUID} | LoginAcknowledged deriving (Show)
     getIncoming = \case
         VarInt 0x00 -> LoginStart <$> get @Username <*> get @UUID
         VarInt 0x03 -> pure LoginAcknowledged
@@ -128,7 +138,115 @@ instance Send LoginSuccess where
 
     putPacket (LoginSuccess{..}) = put (VarInt 0x2) *> put profile *> put sessionId
 
+instance Receive Configuration where
+    data Incoming Configuration
+        = ConfigurationPluginMessageSB PluginMessage
+        | ClientInformation
+            { locale :: BoundedText 16
+            , viewDistance :: Int8
+            , chatMode :: VarInt
+            , chatColours :: Bool
+            , displayedSkinParts :: Word8
+            , mainHand :: VarInt
+            , enableTextFiltering :: Bool
+            , allowServerListings :: Bool
+            , particleStatus :: VarInt
+            }
+        | KnownPacksReply [KnownPack]
+        | AcknowledgeFinishConfiguration
+        | UnknownPacket VarInt ByteString
+        deriving (Show)
+    getIncoming (VarInt 0x2) = ConfigurationPluginMessageSB <$> getPluginMessage
+    getIncoming (VarInt 0x3) = pure AcknowledgeFinishConfiguration
+    getIncoming (VarInt 0x7) = KnownPacksReply <$> getKnownPacks
+    getIncoming (VarInt 0x0) = ClientInformation <$> get <*> get <*> get <*> get <*> get <*> get <*> get <*> get <*> get
+    getIncoming packetId = UnknownPacket packetId . toStrict <$> getRemainingLazyByteString
 
+data PluginMessage
+    = Brand (BoundedText 32767)
+    | OtherPM Text ByteString
+    deriving (Show)
+
+getPluginMessage :: Get PluginMessage
+getPluginMessage = do
+    channel <- getString 32767
+    case channel of
+        "minecraft:brand" -> do
+            body <- get @(BoundedText 32767)
+            pure (Brand body)
+        other -> do
+            body <- toStrict <$> getRemainingLazyByteString
+            when (BS.length body > 32767) $ fail "plugin message too large"
+            pure (OtherPM channel body)
+
+-- | The entries of one registry.
+data RegistryData
+    = RegistryData
+        -- | identifier of the registry
+        Identifier
+        -- | size of the registry
+        VarInt
+        -- | the items in the registry
+        [Identifier]
+
+createRegistryData :: Identifier -> [Identifier] -> Maybe RegistryData
+createRegistryData registry entries = do
+    count <- rightToMaybe (tryInto @Int32 (length entries))
+    pure (RegistryData registry (VarInt count) entries)
+
+createRegistryDatas :: LoadedRegistries -> [RegistryData]
+createRegistryDatas (LoadedRegistries known _) =
+    mapMaybe (uncurry createRegistryData) known
+
+instance Send RegistryData where
+    type SendState RegistryData = Configuration
+
+    putPacket (RegistryData registry count entries) = do
+        put (VarInt 0x7)
+        put registry
+        put count
+        for_ entries $ \entry -> do
+            put entry
+            put False -- no NBT
+
+data KnownPack
+    = KnownPack
+        -- | namespace
+        McString
+        -- | id
+        McString
+        -- | version
+        McString
+    deriving (Eq, Show)
+
+knownPack :: Text -> Text -> Text -> Maybe KnownPack
+knownPack namespace packId version =
+    KnownPack <$> mcString namespace <*> mcString packId <*> mcString version
+
+getKnownPacks :: Get [KnownPack]
+getKnownPacks = do
+    count <- getVarInt
+    when (count < 0 || count > 64) $ fail "bad known pack count"
+    replicateM count (KnownPack <$> field <*> field <*> field)
+  where
+    field = getString 32767 >>= maybe (fail "string too long") pure . mcString
+
+newtype OfferKnownPack = OfferKnownPack KnownPack
+
+instance Send OfferKnownPack where
+    type SendState OfferKnownPack = Configuration
+
+    putPacket (OfferKnownPack (KnownPack namespace packId version)) = do
+        put (VarInt 0xF)
+        put (VarInt 1) -- one pack
+        traverse_ putMcString [namespace, packId, version]
+
+data FinishConfiguration = FinishConfiguration
+
+instance Send FinishConfiguration where
+    type SendState FinishConfiguration = Configuration
+
+    putPacket FinishConfiguration = put (VarInt 0x3)
 
 -- | Read a length-prefixed packet, verifying the remaining data is of the given length
 getFrame ::

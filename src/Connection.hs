@@ -8,8 +8,10 @@ module Connection (
     send,
     Next (..),
     handshake,
+    toConfiguration,
 ) where
 
+import Control.Monad.Except
 import Data.Binary
 import Data.Binary.Get
 import Data.Binary.Put
@@ -32,24 +34,25 @@ data Connection (s :: ConnState) = Connection
 newConnection :: IO ByteString -> (ByteString -> IO ()) -> IO (Connection Handshaking)
 newConnection pullChunk pushChunk' = Connection pullChunk pushChunk' <$> newIORef mempty
 
-recv :: (Receive s) => Connection s -> IO (Either Text (Incoming s))
+recv :: forall s m. (Receive s, MonadIO m, MonadError Text m) => Connection s -> m (Incoming s)
 recv conn = do
     buffered <- readIORef (leftover conn)
     feed (runGetIncremental (getFrame getIncoming) `pushChunk` buffered)
   where
+    feed :: Decoder (Incoming s) -> m (Incoming s)
     feed = \case
-        Done rest _ packet -> writeIORef (leftover conn) rest $> Right packet
-        Fail _ _ err -> pure (Left (toText err))
+        Done rest _ packet -> writeIORef (leftover conn) rest $> packet
+        Fail _ _ err -> throwError (toText err)
         Partial k -> do
-            chunk <- pull conn
+            chunk <- liftIO (pull conn)
             feed (k (guard (not (BS.null chunk)) $> chunk))
 
-send :: (Send p) => Connection (SendState p) -> p -> IO (Either Text ())
+send :: (Send p, MonadIO m, MonadError Text m) => Connection (SendState p) -> p -> m ()
 send conn packet = case tryInto @Int32 (BS.length body) of
     Right len
         | len <= 0x1fffff -> -- max packet size = 2^21 - 1
-            Right <$> push conn (toStrict (runPut (put (VarInt len))) <> body)
-    _ -> pure (Left "packet too large")
+            liftIO (push conn (toStrict (runPut (put (VarInt len))) <> body))
+    _ -> throwError "packet too large"
   where
     body = toStrict (runPut (putPacket packet))
 
@@ -57,11 +60,14 @@ data Next
     = SwitchToStatus Handshake (Connection Status)
     | SwitchToLogin Handshake (Connection Login)
 
-handshake :: Connection Handshaking -> IO (Either Text Next)
+handshake :: (MonadIO m, MonadError Text m) => Connection Handshaking -> m Next
 handshake conn@Connection{pull, push, leftover} =
-    fmap advance <$> recv conn
+    advance <$> recv conn
   where
     advance (InHandshake hello) = case nextState hello of
         WantsStatus -> SwitchToStatus hello (Connection pull push leftover)
         WantsLogin -> SwitchToLogin hello (Connection pull push leftover)
         WantsTransfer -> SwitchToLogin hello (Connection pull push leftover)
+
+toConfiguration :: Connection Login -> Connection Configuration
+toConfiguration Connection{pull, push, leftover} = Connection pull push leftover
