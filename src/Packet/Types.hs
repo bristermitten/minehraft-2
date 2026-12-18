@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module Packet.Types (
     VarInt (..),
     getVarInt,
@@ -5,8 +7,11 @@ module Packet.Types (
     McString,
     mcString,
     putMcString,
+    Identifier,
+    mkIdentifier,
     GameProfile (..),
-    Username
+    Username,
+    BoundedText,
 ) where
 
 import Data.Binary
@@ -14,13 +19,14 @@ import Data.Binary.Get (getByteString, getInt64be, getWord64be)
 import Data.Binary.Put (putByteString, putInt64be, putWord64be)
 import Data.Bits
 import Data.ByteString qualified as BS
+import Data.Char (isAsciiLower, isDigit)
 import Data.Text qualified as T
 import Data.UUID
 import Witch (into, tryInto)
 import Prelude hiding (get, put)
 
 newtype VarInt = VarInt Int32
-    deriving (Eq, Show)
+    deriving (Eq, Ord, Show)
 
 instance Binary VarInt where
     get = VarInt <$> go 0
@@ -61,6 +67,7 @@ data McString
         VarInt
         -- | String data encoded in the minecraft format (just UTF-8)
         ByteString
+    deriving (Eq, Ord, Show)
 
 mcString :: Text -> Maybe McString
 mcString text = do
@@ -71,6 +78,28 @@ mcString text = do
 
 putMcString :: McString -> Put
 putMcString (McString len bytes) = put len >> putByteString bytes
+
+-- | A namespaced name such as @minecraft:damage_type@.
+newtype Identifier = Identifier McString
+    deriving (Eq, Ord, Show)
+
+-- | Create an 'Identifier' from the input, using the @minecraft@ namespace as a default if not present
+mkIdentifier :: Text -> Maybe Identifier
+mkIdentifier text = do
+    (namespace, path) <- case T.splitOn ":" text of
+        [path] -> Just ("minecraft", path)
+        [namespace, path] -> Just (namespace, path)
+        _ -> Nothing
+    guard (valid namespaceChar namespace && valid pathChar path)
+    Identifier <$> mcString (namespace <> ":" <> path)
+  where
+    valid allowed part = not (T.null part) && T.all allowed part
+    namespaceChar c = isAsciiLower c || isDigit c || c `elem` ("._-" :: String)
+    pathChar c = c == '/' || namespaceChar c
+
+instance Binary Identifier where
+    put (Identifier name) = putMcString name
+    get = getString 32767 >>= maybe (fail "bad identifier") pure . mkIdentifier
 
 getUUID :: Get UUID
 getUUID = fromWords64 <$> getWord64be <*> getWord64be
@@ -120,7 +149,7 @@ instance Binary Textures where
 type Username = BoundedText 16
 
 data BoundedText (n :: Nat) = BoundedText VarInt ByteString
-    deriving Show
+    deriving (Show)
 
 mkBounded :: forall n. (KnownNat n) => Text -> Maybe (BoundedText n)
 mkBounded text = do
