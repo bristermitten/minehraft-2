@@ -31,13 +31,14 @@ module Packet (
     GameEvent (..),
     SetCenterChunk (..),
     KeepAlive (..),
-    DisconnectPlayer(..)
+    DisconnectPlayer(..),
+    UnloadChunk(..)
 ) where
 
 import Data.Aeson
 import Data.Binary
 import Data.Binary.Get (getByteString, getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
-import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be, putWord16be, putStringUtf8, putByteString)
+import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be, putWord16be, putStringUtf8, putByteString, putInt32be)
 import Data.Bits (Bits ((.|.)), (.&.))
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
@@ -513,6 +514,15 @@ instance Send DisconnectPlayer where
         putWord16be (unsafeInto @Word16 (BS.length bytes))
         putByteString bytes
 
+newtype UnloadChunk = UnloadChunk ChunkPos
+
+instance Send UnloadChunk  where
+    type SendState UnloadChunk = Play
+
+    putPacket (UnloadChunk (ChunkPos{..})) = do
+        put (VarInt 0x26)
+        putInt32be z
+        putInt32be x
 
 instance Receive Play where
     data Incoming Play

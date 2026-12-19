@@ -8,7 +8,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM (swapTVar)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
 import Packet.Types (VarInt (VarInt), counted, mcString, mkIdentifier)
 import World
@@ -61,7 +61,7 @@ servePlay biome conn = do
 
     send conn (SetCenterChunk (ChunkPos 0 0))
 
-    for_ [ChunkPos x z | x <- [-2 .. 2], z <- [-2 .. 2]] $ \pos -> do
+    for_ (chunksAround 5 (ChunkPos 0 0)) $ \pos -> do
         packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor biome))
         send conn packet
 
@@ -71,7 +71,7 @@ servePlay biome conn = do
         liftIO $
             race
                 (runExceptT (ticker conn pending 0))
-                (runExceptT (playLoop conn pending initialPlayState))
+                (runExceptT (playLoop conn pending initialPlayState biome))
     either throwError pure (either (fmap absurd) id result)
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
@@ -117,22 +117,23 @@ kickClient :: (MonadIO m, MonadError Text m) => Connection Play -> Text -> m ()
 kickClient conn message = do
     send conn (DisconnectPlayer message)
 
-playLoop :: (MonadIO m, MonadError Text m) => Connection Play -> TVar (Maybe Int64) -> PlayState -> m ()
-playLoop conn pending playState =
+playLoop :: (MonadIO m, MonadError Text m) => Connection Play -> TVar (Maybe Int64) -> PlayState -> BiomeId -> m ()
+playLoop conn pending playState biome =
     recv conn >>= \case
         KeepAliveSB{keepAliveId} -> do
             matched <- atomically (ackKeepAlive pending keepAliveId)
             unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
-            playLoop conn pending playState
+            playLoop conn pending playState biome
         AcceptTeleportation{..} ->
             case playState.pendingTeleport of
                 Just expected ->
                     if teleportId == expected
-                        then playLoop conn pending playState{pendingTeleport = Nothing}
+                        then playLoop conn pending playState{pendingTeleport = Nothing} biome
                         else kickClient conn "AcceptTeleportation state mismatch"
                 Nothing -> kickClient conn "Unexpected AcceptTeleportation"
         SetPlayerPosition{..} -> updatePlayerPosition x z
-        packet -> print packet *> playLoop conn pending playState
+        SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
+        packet -> print packet *> playLoop conn pending playState biome
   where
     updatePlayerPosition x z = do
         let chunkX = floor @_ @Int32 x `shiftR` 4
@@ -140,6 +141,16 @@ playLoop conn pending playState =
 
         let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
 
+        let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
+
         when (newState.currentChunk /= playState.currentChunk) $
             send conn (SetCenterChunk newState.currentChunk)
-        playLoop conn pending newState
+
+        for_ chunksToUnload $ \unload ->
+            send conn (UnloadChunk unload)
+
+        for_ chunksToLoad $ \load ->
+            whenJust (chunkData load (chunkWithFloor biome)) $ \chunk ->
+                send conn chunk
+
+        playLoop conn pending newState biome
