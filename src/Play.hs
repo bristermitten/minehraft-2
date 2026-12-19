@@ -60,7 +60,7 @@ servePlay biome conn = do
     send conn (SetCenterChunk (VarInt 0) (VarInt 0))
 
     for_ [ChunkPos x z | x <- [-2 .. 2], z <- [-2 .. 2]] $ \pos -> do
-        packet <- maybe (throwError "chunk too large") pure (chunkData pos (emptyChunk biome))
+        packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor biome))
         send conn packet
 
     playLoop conn 0
