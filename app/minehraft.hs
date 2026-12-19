@@ -4,19 +4,21 @@ module Main (main) where
 
 import Connection
 import Control.Concurrent
+import Control.Concurrent.Async (concurrently_)
+import Control.Concurrent.STM (TBQueue, newTBQueueIO, readTBQueue, writeTBQueue)
 import Data.List (elemIndex)
 import Login (serveConfiguration, serveLogin)
-import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
+import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, getPeerName, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
 import Packet
 import Packet.Types
 import Play (servePlay)
 import Registry
-import Registry (Registry, loadRegistries)
 import Status (serveStatus)
 import Tags (loadTags)
 import Witch
 import World
+import Control.Concurrent.STM.TBMQueue
 
 main :: IO ()
 main = do
@@ -46,16 +48,28 @@ main = do
 
 serve :: StatusResponse -> [RegistryData] -> UpdateTags -> BiomeId -> Socket -> IO ()
 serve status registries tags biome client = do
-    conn <- newConnection (Socket.recv client 4096) (Socket.sendAll client)
-    result <-
-        runExceptT $
-            handshake conn >>= \case
-                (SwitchToStatus _ statusConn) -> serveStatus status statusConn
-                (SwitchToLogin _ loginConn) ->
-                    serveLogin loginConn
-                        >>= serveConfiguration registries tags
-                        >>= servePlay biome
-    whenLeft_ result putTextLn
+    outbox <- newTBMQueueIO 256
+    conn <- newConnection (Socket.recv client 4096) (atomically . writeTBMQueue outbox)
+    let session = do
+            result <-
+                runExceptT $
+                    handshake conn >>= \case
+                        (SwitchToStatus _ statusConn) -> serveStatus status statusConn
+                        (SwitchToLogin _ loginConn) ->
+                            serveLogin loginConn
+                                >>= serveConfiguration registries tags
+                                >>= servePlay biome
+            atomically (closeTBMQueue outbox) -- the end
+    concurrently_ session (writer client outbox)
+
+writer :: Socket -> TBMQueue ByteString -> IO ()
+writer client outbox = do
+    next <- atomically (readTBMQueue outbox)
+    case next of
+        Just toSend -> do
+            Socket.sendAll client toSend
+            writer client outbox
+        Nothing -> pure () -- nothing more to send
 
 status :: ServerStatus
 status = ServerStatus "MineHraft" 20 0
