@@ -31,21 +31,24 @@ module Packet (
     GameEvent (..),
     SetCenterChunk (..),
     KeepAlive (..),
+    DisconnectPlayer(..)
 ) where
 
 import Data.Aeson
 import Data.Binary
 import Data.Binary.Get (getByteString, getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
-import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be)
+import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be, putWord16be, putStringUtf8, putByteString)
 import Data.Bits (Bits ((.|.)), (.&.))
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
-import Data.UUID
+import Data.UUID (UUID)
 import Packet.Types
 import Registry
 import Tags
-import Witch (into, tryInto)
+import Witch (into, tryInto, unsafeInto)
 import Prelude hiding (get, put)
+import World
+import qualified Data.Text as Text
 
 type data ConnState = Handshaking | Status | Login | Configuration | Play
 
@@ -456,18 +459,15 @@ instance Send GameEvent where
             ChangeGameMode gm -> gameModeId gm
             _ -> 0 -- TODO the rest
 
-data SetCenterChunk = SetCenterChunk
-    { x :: VarInt
-    , y :: VarInt
-    }
+newtype SetCenterChunk = SetCenterChunk ChunkPos
 
 instance Send SetCenterChunk where
     type SendState SetCenterChunk = Play
 
-    putPacket (SetCenterChunk{..}) = do
+    putPacket (SetCenterChunk (ChunkPos{..})) = do
         put (VarInt 0x60)
-        put x
-        put y
+        put (VarInt x)
+        put (VarInt z)
 
 newtype KeepAlive = KeepAlive Int64
 
@@ -499,6 +499,20 @@ data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bound
 instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
     maskId PushingAgainstWall = 0x2
+
+newtype DisconnectPlayer = DisconnectPlayer 
+    Text
+
+instance Send DisconnectPlayer where
+    type SendState DisconnectPlayer = Play
+
+    putPacket (DisconnectPlayer message) = do
+        let bytes = encodeUtf8 @_ @ByteString (Text.take 16000 message)
+        put (VarInt 0x20)
+        putWord8 8
+        putWord16be (unsafeInto @Word16 (BS.length bytes))
+        putByteString bytes
+
 
 instance Receive Play where
     data Incoming Play

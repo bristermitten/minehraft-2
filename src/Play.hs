@@ -7,9 +7,10 @@ import Control.Concurrent
 import Control.Concurrent.Async
 import Control.Concurrent.STM (swapTVar)
 import Control.Monad.Error.Class
-import Packet (ConnState (Play), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
+import Data.Bits (Bits (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (VarInt (VarInt), counted, mkIdentifier)
+import Packet.Types (VarInt (VarInt), counted, mcString, mkIdentifier)
 import World
 
 servePlay :: (MonadIO m, MonadError Text m) => BiomeId -> Connection Play -> m ()
@@ -30,7 +31,7 @@ servePlay biome conn = do
                 , dimensionType = VarInt 0 -- todo check
                 , dimensionName = dimensionName
                 , hashedSeed = 0 -- todo
-                , gameMode = Spectator
+                , gameMode = Creative
                 , previousGameMode = Nothing
                 , isDebug = False
                 , isFlat = False
@@ -56,29 +57,22 @@ servePlay biome conn = do
                 }
     send conn tpPacket
 
-    verifyAcceptTP conn (VarInt 67)
-
     send conn StartWaitingForChunks
 
-    send conn (SetCenterChunk (VarInt 0) (VarInt 0))
+    send conn (SetCenterChunk (ChunkPos 0 0))
 
     for_ [ChunkPos x z | x <- [-2 .. 2], z <- [-2 .. 2]] $ \pos -> do
         packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor biome))
         send conn packet
 
     pending <- newTVarIO Nothing
+    let initialPlayState = PlayState (Just (VarInt 67)) (ChunkPos 0 0)
     result <-
         liftIO $
             race
                 (runExceptT (ticker conn pending 0))
-                (runExceptT (playLoop conn pending))
+                (runExceptT (playLoop conn pending initialPlayState))
     either throwError pure (either (fmap absurd) id result)
-
-verifyAcceptTP :: (MonadError Text m, MonadIO m) => Connection Play -> VarInt -> m ()
-verifyAcceptTP conn expectedTPID =
-    recv conn >>= \case
-        AcceptTeleportation{..} -> if teleportId == expectedTPID then pure () else throwError ("Bad teleportId from AcceptTeleportation: " <> show teleportId)
-        other -> print other *> verifyAcceptTP conn expectedTPID
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
@@ -114,11 +108,38 @@ ackKeepAlive pending reply = do
             pure True
         else pure False
 
-playLoop :: (MonadIO m, MonadError Text m) => Connection Play -> TVar (Maybe Int64) -> m ()
-playLoop conn pending =
+data PlayState = PlayState
+    { pendingTeleport :: Maybe VarInt
+    , currentChunk :: ChunkPos
+    }
+
+kickClient :: (MonadIO m, MonadError Text m) => Connection Play -> Text -> m ()
+kickClient conn message = do
+    send conn (DisconnectPlayer message)
+
+playLoop :: (MonadIO m, MonadError Text m) => Connection Play -> TVar (Maybe Int64) -> PlayState -> m ()
+playLoop conn pending playState =
     recv conn >>= \case
         KeepAliveSB{keepAliveId} -> do
             matched <- atomically (ackKeepAlive pending keepAliveId)
             unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
-            playLoop conn pending
-        packet -> print packet *> playLoop conn pending
+            playLoop conn pending playState
+        AcceptTeleportation{..} ->
+            case playState.pendingTeleport of
+                Just expected ->
+                    if teleportId == expected
+                        then playLoop conn pending playState{pendingTeleport = Nothing}
+                        else kickClient conn "AcceptTeleportation state mismatch"
+                Nothing -> kickClient conn "Unexpected AcceptTeleportation"
+        SetPlayerPosition{..} -> updatePlayerPosition x z
+        packet -> print packet *> playLoop conn pending playState
+  where
+    updatePlayerPosition x z = do
+        let chunkX = floor @_ @Int32 x `shiftR` 4
+        let chunkZ = floor @_ @Int32 z `shiftR` 4
+
+        let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
+
+        when (newState.currentChunk /= playState.currentChunk) $
+            send conn (SetCenterChunk newState.currentChunk)
+        playLoop conn pending newState
