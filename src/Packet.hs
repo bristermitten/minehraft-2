@@ -494,9 +494,11 @@ instance BitMask PlayerInputType where
     maskId Sneak = 0x20
     maskId Sprint = 0x40
 
-data SetRotationFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded)
+data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded)
 
-instance BitMask SetRotationFlag where
+
+
+instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
     maskId PushingAgainstWall = 0x2
 
@@ -513,9 +515,11 @@ instance Receive Play where
         | ClientTickEnd
         | PlayPluginMessageSB PluginMessage
         | PlayerLoaded
-        | SetPlayerPosition {x :: Double, feetY :: Double, z :: Double, flags :: Word8}
-        | SetPlayerRotation {yaw :: Float, pitch :: Float, rotationFlags :: [SetRotationFlag]}
-        | SetPlayerPositionAndRotation {x :: Double, feetY :: Double, z :: Double, yaw :: Float, pitch :: Float, rotationFlags :: [SetRotationFlag]}
+        | SetPlayerPosition {x :: Double, feetY :: Double, z :: Double, flags :: [SetMovementFlag]}
+        | SetPlayerRotation {yaw :: Float, pitch :: Float, rotationFlags :: [SetMovementFlag]}
+        | SetPlayerPositionAndRotation {x :: Double, feetY :: Double, z :: Double, yaw :: Float, pitch :: Float, rotationFlags :: [SetMovementFlag]}
+        | SetPlayerMovementFlags [SetMovementFlag]
+        | KeepAliveSB { keepAliveId :: Int64 }
         | PlayerInput [PlayerInputType]
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
@@ -530,11 +534,13 @@ instance Receive Play where
         pure $ AcceptTeleportation{..}
     getIncoming (VarInt 0xD) = pure ClientTickEnd
     getIncoming (VarInt 0x2C) = pure PlayerLoaded
-    getIncoming (VarInt 0x1E) = SetPlayerPosition <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getWord8
+    getIncoming (VarInt 0x1E) = SetPlayerPosition <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> fmap fromBitMask getWord8
     getIncoming (VarInt 0x2B) = PlayerInput <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x16) = PlayPluginMessageSB <$> getPluginMessage
     getIncoming (VarInt 0x20) = SetPlayerRotation <$> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
     getIncoming (VarInt 0x1F) = SetPlayerPositionAndRotation <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
+    getIncoming (VarInt 0x21) = SetPlayerMovementFlags <$> fmap fromBitMask getWord8
+    getIncoming (VarInt 0x1C) = KeepAliveSB <$> getInt64be
     getIncoming packetId = UnknownPacketPlay packetId . toStrict <$> getRemainingLazyByteString
 
 -- | Read a length-prefixed packet, verifying the remaining data is of the given length
