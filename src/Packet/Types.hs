@@ -17,6 +17,9 @@ module Packet.Types (
     CountedList,
     counted,
     putCounted,
+    CountedMap,
+    putCountedMap,
+    countedMap
 ) where
 
 import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
@@ -26,6 +29,7 @@ import Data.Binary.Put (putByteString, putInt64be, putWord64be)
 import Data.Bits
 import Data.ByteString qualified as BS
 import Data.Char (isAsciiLower, isDigit)
+import Data.Map qualified as Map
 import Data.Text qualified as T
 import Data.UUID
 import Witch (into, tryInto)
@@ -205,3 +209,12 @@ counted items = do
 
 putCounted :: (a -> Put) -> CountedList a -> Put
 putCounted putItem (CountedList count items) = put count *> traverse_ putItem items
+
+-- | A map-like structure, internally represented as a 'CountedList' of keys and values
+newtype CountedMap k a = CountedMap (CountedList (k, a))
+
+countedMap :: (a -> Maybe b) -> Map k a -> Maybe (CountedMap k b)
+countedMap f = fmap CountedMap . counted <=< traverse (\(name, value) -> (name,) <$> f value) . Map.toList
+
+putCountedMap :: (Binary k) => (a -> Put) -> CountedMap k a -> Put
+putCountedMap putValue (CountedMap m) = putCounted (\(name, value) -> put name *> putValue value) m

@@ -36,22 +36,22 @@ newConnection pullChunk pushChunk' = Connection pullChunk pushChunk' <$> newIORe
 
 recv :: forall s m. (Receive s, MonadIO m, MonadError Text m) => Connection s -> m (Incoming s)
 recv conn = do
-    buffered <- readIORef (leftover conn)
+    buffered <- readIORef conn.leftover
     feed (runGetIncremental (getFrame getIncoming) `pushChunk` buffered)
   where
     feed :: Decoder (Incoming s) -> m (Incoming s)
     feed = \case
-        Done rest _ packet -> writeIORef (leftover conn) rest $> packet
+        Done rest _ packet -> writeIORef conn.leftover rest $> packet
         Fail _ _ err -> throwError (toText err)
         Partial k -> do
-            chunk <- liftIO (pull conn)
+            chunk <- liftIO conn.pull
             feed (k (guard (not (BS.null chunk)) $> chunk))
 
 send :: (Send p, MonadIO m, MonadError Text m) => Connection (SendState p) -> p -> m ()
 send conn packet = case tryInto @Int32 (BS.length body) of
     Right len
         | len <= 0x1fffff -> -- max packet size = 2^21 - 1
-            liftIO (push conn (toStrict (runPut (put (VarInt len))) <> body))
+            liftIO (conn.push (toStrict (runPut (put (VarInt len))) <> body))
     _ -> throwError "packet too large"
   where
     body = toStrict (runPut (putPacket packet))
@@ -64,7 +64,7 @@ handshake :: (MonadIO m, MonadError Text m) => Connection Handshaking -> m Next
 handshake conn@Connection{pull, push, leftover} =
     advance <$> recv conn
   where
-    advance (InHandshake hello) = case nextState hello of
+    advance (InHandshake hello) = case hello.nextState of
         WantsStatus -> SwitchToStatus hello (Connection pull push leftover)
         WantsLogin -> SwitchToLogin hello (Connection pull push leftover)
         WantsTransfer -> SwitchToLogin hello (Connection pull push leftover)

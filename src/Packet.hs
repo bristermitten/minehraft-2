@@ -18,7 +18,8 @@ module Packet (
     FinishConfiguration (..),
     RegistryData,
     createRegistryData,
-    createRegistryDatas,
+    UpdateTags,
+    createUpdateTags,
     knownPack,
     KnownPack (..),
     OfferKnownPack (..),
@@ -31,9 +32,11 @@ import Data.Binary
 import Data.Binary.Get (getInt64be, getRemainingLazyByteString, getWord16be, isolate)
 import Data.Binary.Put (putInt64be)
 import Data.ByteString qualified as BS
+import Data.Map.Strict qualified as Map
 import Data.UUID
 import Packet.Types
 import Registry
+import Tags
 import Witch (tryInto)
 import Prelude hiding (get, put)
 
@@ -101,8 +104,8 @@ instance ToJSON ServerStatus where
     toJSON status =
         object
             [ "version" .= object ["name" .= ("26.3" :: String), "protocol" .= (777 :: Int)]
-            , "players" .= object ["max" .= maxPlayers status, "online" .= onlinePlayers status]
-            , "description" .= object ["text" .= description status]
+            , "players" .= object ["max" .= status.maxPlayers, "online" .= status.onlinePlayers]
+            , "description" .= object ["text" .= status.description]
             ]
 
 instance Send StatusResponse where
@@ -174,40 +177,49 @@ getPluginMessage = do
         "minecraft:brand" -> do
             body <- get @(BoundedText 32767)
             pure (Brand body)
-        other -> do
+        _ -> do
             body <- toStrict <$> getRemainingLazyByteString
             when (BS.length body > 32767) $ fail "plugin message too large"
             pure (OtherPM channel body)
 
 -- | The entries of one registry.
-data RegistryData
-    = RegistryData
-        -- | identifier of the registry
-        Identifier
-        -- | size of the registry
-        VarInt
-        -- | the items in the registry
-        [Identifier]
+data RegistryData = RegistryData Identifier (CountedList Identifier)
 
-createRegistryData :: Identifier -> [Identifier] -> Maybe RegistryData
-createRegistryData registry entries = do
-    count <- rightToMaybe (tryInto @Int32 (length entries))
-    pure (RegistryData registry (VarInt count) entries)
-
-createRegistryDatas :: LoadedRegistries -> [RegistryData]
-createRegistryDatas (LoadedRegistries known _) =
-    mapMaybe (uncurry createRegistryData) known
+createRegistryData :: Registry -> Maybe RegistryData
+createRegistryData (Registry name entries) = RegistryData name <$> counted entries
 
 instance Send RegistryData where
     type SendState RegistryData = Configuration
 
-    putPacket (RegistryData registry count entries) = do
+    putPacket (RegistryData name entries) = do
         put (VarInt 0x7)
-        put registry
-        put count
-        for_ entries $ \entry -> do
-            put entry
-            put False -- no NBT
+        put name
+        putCounted putEntry entries
+      where
+        putEntry entry = put entry *> put False -- no NBT
+
+newtype UpdateTags
+    = UpdateTags
+        ( CountedMap
+            Identifier
+            (CountedList Tag)
+        )
+
+data Tag = Tag Identifier (CountedList VarInt)
+
+createUpdateTags :: Map Identifier TagIds -> Maybe UpdateTags
+createUpdateTags = fmap UpdateTags . countedMap (counted <=< (traverse tag . Map.toList))
+  where
+    tag (TagName tagName, ids) = Tag tagName <$> counted (VarInt <$> ids)
+
+instance Send UpdateTags where
+    type SendState UpdateTags = Configuration
+
+    putPacket (UpdateTags registries) = do
+        put (VarInt 0xE)
+        putCountedMap (putCounted putTag) registries
+      where
+        putTag (Tag id entries) = put id *> putCounted put entries
 
 data KnownPack
     = KnownPack

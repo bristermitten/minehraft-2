@@ -19,6 +19,7 @@ common shared
     , base        >=4.2 && <5
     , binary
     , bytestring
+    , containers
     , directory
     , filepath
     , mtl
@@ -29,7 +30,11 @@ common shared
     , witch
 
   default-language:   GHC2024
-  default-extensions: TypeFamilies
+  default-extensions:
+    NoFieldSelectors
+    OverloadedRecordDot
+    TypeFamilies
+
   mixins:
     base hiding (Prelude),
     relude (Relude as Prelude),
@@ -51,3 +56,4 @@ library
     Packet.Types
     Registry
     Status
+    Tags
