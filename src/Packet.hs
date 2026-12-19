@@ -496,8 +496,6 @@ instance BitMask PlayerInputType where
 
 data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded)
 
-
-
 instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
     maskId PushingAgainstWall = 0x2
@@ -519,7 +517,7 @@ instance Receive Play where
         | SetPlayerRotation {yaw :: Float, pitch :: Float, rotationFlags :: [SetMovementFlag]}
         | SetPlayerPositionAndRotation {x :: Double, feetY :: Double, z :: Double, yaw :: Float, pitch :: Float, rotationFlags :: [SetMovementFlag]}
         | SetPlayerMovementFlags [SetMovementFlag]
-        | KeepAliveSB { keepAliveId :: Int64 }
+        | KeepAliveSB {keepAliveId :: Int64}
         | PlayerInput [PlayerInputType]
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)

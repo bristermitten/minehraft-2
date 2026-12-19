@@ -44,6 +44,6 @@ instance Send ChunkData where
         putInt32be z
         put (VarInt 0) -- heightmaps
         put size -- data size
-        putByteString bytes -- 
+        putByteString bytes --
         put (VarInt 0) -- block entities
         replicateM_ 6 (put (VarInt 0)) -- light data, 6 empty bitsets/prefixed arrays
