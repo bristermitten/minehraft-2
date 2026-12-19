@@ -8,8 +8,8 @@ import Data.UUID.V4 qualified as UUID
 import Packet
 import Packet.Types
 
-serveLogin :: (MonadIO m, MonadError Text m) => [RegistryData] -> UpdateTags -> Connection Login -> m ()
-serveLogin registries tags conn =
+serveLogin :: (MonadIO m, MonadError Text m) => Connection Login -> m (Connection Configuration)
+serveLogin conn =
     recv conn >>= \case
         LoginStart name uuid -> do
             sessionId <- liftIO UUID.nextRandom
@@ -17,13 +17,13 @@ serveLogin registries tags conn =
             recv conn >>= \case
                 LoginAcknowledged -> do
                     putStrLn ("Login done for " <> show name)
-                    serveConfiguration registries tags (toConfiguration conn)
+                    pure (toConfiguration conn)
                 other -> unexpected "LoginAcknowledged" other
         other -> unexpected "LoginStart" other
   where
     unexpected wanted got = throwError $ "Expected " <> wanted <> ", got " <> show got
 
-serveConfiguration :: (MonadIO m, MonadError Text m) => [RegistryData] -> UpdateTags -> Connection Configuration -> m ()
+serveConfiguration :: (MonadIO m, MonadError Text m) => [RegistryData] -> UpdateTags -> Connection Configuration -> m (Connection Play)
 serveConfiguration registries tags conn = do
     pack <- maybe (throwError "bad known pack") pure (knownPack "minecraft" "core" "26.3")
     send conn (OfferKnownPack pack)
@@ -33,6 +33,7 @@ serveConfiguration registries tags conn = do
     send conn tags
     send conn FinishConfiguration
     awaitFinishAck conn
+    pure (toPlay conn)
 
 awaitKnownPacks :: (MonadIO m, MonadError Text m) => Connection Configuration -> m [KnownPack]
 awaitKnownPacks conn =
@@ -47,11 +48,6 @@ awaitFinishAck conn =
     recv conn >>= \case
         AcknowledgeFinishConfiguration -> do
             putStrLn "Configuration done"
-            logUnknown conn
         packet -> do
             print packet
             awaitFinishAck conn
-logUnknown :: (MonadIO m, MonadError Text m) => Connection Configuration -> m ()
-logUnknown conn = forever $ do
-    packet <- recv conn
-    print packet

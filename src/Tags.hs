@@ -10,10 +10,10 @@ include and a block:
 which we resolve to @[334, 729, 36]@: the two blocks in @infiniburn_overworld@,
 then @bedrock@.
 
-We retrieve the ID mappings from @generated\/reports\/registries.json@ for built-in registries, and 
+We retrieve the ID mappings from @generated\/reports\/registries.json@ for built-in registries, and
 from positions in the loaded 'Registry' lists for synced ones.
 -}
-module Tags (TagName(..), TagIds, loadTags) where
+module Tags (TagName (..), TagIds, loadTags) where
 
 import Control.Monad.Error.Class
 import Data.Aeson (FromJSON (..), FromJSONKey, eitherDecodeFileStrict, withText)

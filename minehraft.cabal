@@ -31,9 +31,14 @@ common shared
 
   default-language:   GHC2024
   default-extensions:
+    DisambiguateRecordFields
+    DuplicateRecordFields
     NoFieldSelectors
     OverloadedRecordDot
+    OverloadedStrings
     TypeFamilies
+  
+  ghc-options: -Wunused-top-binds
 
   mixins:
     base hiding (Prelude),
@@ -54,6 +59,9 @@ library
     Login
     Packet
     Packet.Types
+    Play
     Registry
     Status
     Tags
+    World
+    Packet.Chunk

@@ -25,19 +25,26 @@ module Packet (
     OfferKnownPack (..),
     getFrame,
     statusResponse,
+    SendLogin (..),
+    GameMode (..),
+    SyncPlayerPosition (..),
+    GameEvent (..),
+    SetCenterChunk (..),
+    KeepAlive (..),
 ) where
 
 import Data.Aeson
 import Data.Binary
-import Data.Binary.Get (getInt64be, getRemainingLazyByteString, getWord16be, isolate)
-import Data.Binary.Put (putInt64be)
+import Data.Binary.Get (getByteString, getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
+import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be)
+import Data.Bits (Bits ((.|.)), (.&.))
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
 import Data.UUID
 import Packet.Types
 import Registry
 import Tags
-import Witch (tryInto)
+import Witch (into, tryInto)
 import Prelude hiding (get, put)
 
 type data ConnState = Handshaking | Status | Login | Configuration | Play
@@ -167,6 +174,8 @@ instance Receive Configuration where
 
 data PluginMessage
     = Brand (BoundedText 32767)
+    | -- | not technically vanilla but easy enough to handle
+      Register [ByteString]
     | OtherPM Text ByteString
     deriving (Show)
 
@@ -177,10 +186,16 @@ getPluginMessage = do
         "minecraft:brand" -> do
             body <- get @(BoundedText 32767)
             pure (Brand body)
-        _ -> do
-            body <- toStrict <$> getRemainingLazyByteString
-            when (BS.length body > 32767) $ fail "plugin message too large"
-            pure (OtherPM channel body)
+        "minecraft:register" -> do
+            body <- getRest
+            let channels = filter (not . BS.null) $ BS.split 0 body
+            pure (Register channels)
+        _ -> OtherPM channel <$> getRest
+  where
+    getRest = do
+        body <- toStrict <$> getRemainingLazyByteString
+        when (BS.length body > 32767) $ fail "plugin message too large"
+        pure body
 
 -- | The entries of one registry.
 data RegistryData = RegistryData Identifier (CountedList Identifier)
@@ -259,6 +274,268 @@ instance Send FinishConfiguration where
     type SendState FinishConfiguration = Configuration
 
     putPacket FinishConfiguration = put (VarInt 0x3)
+
+data SendLogin = SendLogin
+    { entityId :: Int32
+    , hardcore :: Bool
+    , dimensionNames :: CountedList Identifier
+    , maxPlayers :: VarInt
+    , viewDistance :: VarInt
+    , simulationDistance :: VarInt
+    , reducedDebugInfo :: Bool
+    , enableRespawnScreen :: Bool
+    , doLimitedCrafting :: Bool
+    , dimensionType :: VarInt
+    , dimensionName :: Identifier
+    , hashedSeed :: Int64
+    , gameMode :: GameMode
+    , previousGameMode :: Maybe GameMode
+    , isDebug :: Bool
+    , isFlat :: Bool
+    , deathLocation :: Maybe DeathLocation
+    , portalCooldown :: VarInt
+    , seaLevel :: VarInt
+    , onlineMode :: Bool
+    , enforcesSecureChat :: Bool
+    }
+
+data GameMode
+    = Survival
+    | Creative
+    | Adventure
+    | Spectator
+
+gameModeId :: (Num n) => GameMode -> n
+gameModeId Survival = 0
+gameModeId Creative = 1
+gameModeId Adventure = 2
+gameModeId Spectator = 3
+
+putGameMode :: GameMode -> Put
+putGameMode = put . VarInt . gameModeId
+
+data DeathLocation = DeathLocation
+    { dimensionName :: Identifier
+    , deathLocation :: Position
+    }
+
+instance Binary DeathLocation where
+    put (DeathLocation d p) = put d *> put p
+    get = DeathLocation <$> get <*> get
+
+instance Send SendLogin where
+    type SendState SendLogin = Play
+
+    putPacket (SendLogin{..}) = do
+        put (VarInt 0x32)
+        put entityId
+        put hardcore
+        putCounted put dimensionNames
+        put maxPlayers
+        put viewDistance
+        put simulationDistance
+        put reducedDebugInfo
+        put enableRespawnScreen
+        put doLimitedCrafting
+        put dimensionType
+        put dimensionName
+        put hashedSeed
+        putGameMode gameMode
+        put $ case previousGameMode of
+            Nothing -> VarInt 0
+            Just gm -> VarInt (gameModeId gm + 1)
+        put isDebug
+        put isFlat
+        case deathLocation of
+            Nothing -> put False
+            Just deathLocation' -> do
+                put True
+                put deathLocation'
+        put portalCooldown
+        put seaLevel
+        put onlineMode
+        put enforcesSecureChat
+
+data SyncPlayerPosition = SyncPlayerPosition
+    { teleportId :: VarInt
+    , x :: Double
+    , y :: Double
+    , z :: Double
+    , velX :: Double
+    , velY :: Double
+    , velZ :: Double
+    , yaw :: Float
+    , pitch :: Float
+    , flags :: [TeleportFlag]
+    }
+
+data TeleportFlag
+    = RelativeX
+    | RelativeY
+    | RelativeZ
+    | RelativeYaw
+    | RelativePitch
+    | RelativeVelX
+    | RelativeVelY
+    | RelativeVelZ
+    | Rotate
+    deriving (Enum, Bounded)
+
+instance BitMask TeleportFlag where
+    type MaskSize TeleportFlag = Int32
+
+    maskId RelativeX = 0x0001
+    maskId RelativeY = 0x0002
+    maskId RelativeZ = 0x0004
+    maskId RelativeYaw = 0x0008
+    maskId RelativePitch = 0x0010
+    maskId RelativeVelX = 0x0020
+    maskId RelativeVelY = 0x0040
+    maskId RelativeVelZ = 0x0080
+    maskId Rotate = 0x0100
+
+putTeleportFlags :: [TeleportFlag] -> Put
+putTeleportFlags = put . toBitMask
+
+instance Send SyncPlayerPosition where
+    type SendState SyncPlayerPosition = Play
+    putPacket (SyncPlayerPosition{..}) = do
+        put (VarInt 0x49)
+        put teleportId
+        putDoublebe x
+        putDoublebe y
+        putDoublebe z
+        putDoublebe velX
+        putDoublebe velY
+        putDoublebe velZ
+        putFloatbe yaw
+        putFloatbe pitch
+        putTeleportFlags flags
+
+data GameEvent
+    = NoRespawnBlockAvailable
+    | BeginRaining
+    | EndRaining
+    | ChangeGameMode GameMode
+    | WinGame
+    | DemoEvent
+    | PlayArrowHitSound
+    | ChangeRainLevel
+    | ChangeThunderLevel
+    | PlayPufferfishStingSound
+    | PlayElderGuardianJumpScare
+    | ToggleImmediateRespawn Bool
+    | ToggleLimitedCrafting Bool
+    | StartWaitingForChunks
+
+instance Send GameEvent where
+    type SendState GameEvent = Play
+
+    putPacket gameEvent = do
+        put (VarInt 0x27)
+        putWord8 eventId
+        putFloatbe eventValue
+      where
+        eventId = case gameEvent of
+            NoRespawnBlockAvailable -> 0
+            BeginRaining -> 1
+            EndRaining -> 2
+            ChangeGameMode _ -> 3
+            WinGame -> 4
+            DemoEvent -> 5
+            PlayArrowHitSound -> 6
+            ChangeRainLevel -> 7
+            ChangeThunderLevel -> 8
+            PlayPufferfishStingSound -> 9
+            PlayElderGuardianJumpScare -> 10
+            ToggleImmediateRespawn _ -> 11
+            ToggleLimitedCrafting _ -> 12
+            StartWaitingForChunks -> 13
+
+        eventValue = case gameEvent of
+            ChangeGameMode gm -> gameModeId gm
+            _ -> 0 -- TODO the rest
+
+data SetCenterChunk = SetCenterChunk
+    { x :: VarInt
+    , y :: VarInt
+    }
+
+instance Send SetCenterChunk where
+    type SendState SetCenterChunk = Play
+
+    putPacket (SetCenterChunk{..}) = do
+        put (VarInt 0x60)
+        put x
+        put y
+
+newtype KeepAlive = KeepAlive Int64
+
+instance Send KeepAlive where
+    type SendState KeepAlive = Play
+    putPacket (KeepAlive value) = put (VarInt 0x2D) *> putInt64be value
+
+data PlayerInputType
+    = Forward
+    | Backward
+    | Left
+    | Right
+    | Jump
+    | Sneak
+    | Sprint
+    deriving (Show, Enum, Bounded)
+
+instance BitMask PlayerInputType where
+    maskId Forward = 0x01
+    maskId Backward = 0x2
+    maskId Packet.Left = 0x4
+    maskId Packet.Right = 0x8
+    maskId Jump = 0x10
+    maskId Sneak = 0x20
+    maskId Sprint = 0x40
+
+data SetRotationFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded)
+
+instance BitMask SetRotationFlag where
+    maskId OnGround = 0x01
+    maskId PushingAgainstWall = 0x2
+
+instance Receive Play where
+    data Incoming Play
+        = AcceptTeleportation
+            { teleportId :: VarInt
+            , x :: Double
+            , y :: Double
+            , z :: Double
+            , yaw :: Float
+            , pitch :: Float
+            }
+        | ClientTickEnd
+        | PlayPluginMessageSB PluginMessage
+        | PlayerLoaded
+        | SetPlayerPosition {x :: Double, feetY :: Double, z :: Double, flags :: Word8}
+        | SetPlayerRotation {yaw :: Float, pitch :: Float, rotationFlags :: [SetRotationFlag]}
+        | SetPlayerPositionAndRotation {x :: Double, feetY :: Double, z :: Double, yaw :: Float, pitch :: Float, rotationFlags :: [SetRotationFlag]}
+        | PlayerInput [PlayerInputType]
+        | UnknownPacketPlay VarInt ByteString
+        deriving (Show)
+
+    getIncoming (VarInt 0x0) = do
+        teleportId <- get @VarInt
+        x <- getDoublebe
+        y <- getDoublebe
+        z <- getDoublebe
+        yaw <- getFloatbe
+        pitch <- getFloatbe
+        pure $ AcceptTeleportation{..}
+    getIncoming (VarInt 0xD) = pure ClientTickEnd
+    getIncoming (VarInt 0x2C) = pure PlayerLoaded
+    getIncoming (VarInt 0x1E) = SetPlayerPosition <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getWord8
+    getIncoming (VarInt 0x2B) = PlayerInput <$> fmap fromBitMask getWord8
+    getIncoming (VarInt 0x16) = PlayPluginMessageSB <$> getPluginMessage
+    getIncoming (VarInt 0x20) = SetPlayerRotation <$> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
+    getIncoming (VarInt 0x1F) = SetPlayerPositionAndRotation <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
+    getIncoming packetId = UnknownPacketPlay packetId . toStrict <$> getRemainingLazyByteString
 
 -- | Read a length-prefixed packet, verifying the remaining data is of the given length
 getFrame ::

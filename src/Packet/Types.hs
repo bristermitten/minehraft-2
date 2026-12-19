@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 
 module Packet.Types (
     VarInt (..),
@@ -14,12 +15,17 @@ module Packet.Types (
     GameProfile (..),
     Username,
     BoundedText,
+    boundedTextVal,
     CountedList,
     counted,
     putCounted,
     CountedMap,
     putCountedMap,
-    countedMap
+    countedMap,
+    Position (..),
+    BitMask (..),
+    toBitMask,
+    fromBitMask,
 ) where
 
 import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
@@ -32,7 +38,7 @@ import Data.Char (isAsciiLower, isDigit)
 import Data.Map qualified as Map
 import Data.Text qualified as T
 import Data.UUID
-import Witch (into, tryInto)
+import Witch (into, tryInto, unsafeInto)
 import Prelude hiding (get, put)
 
 newtype VarInt = VarInt Int32
@@ -181,6 +187,9 @@ type Username = BoundedText 16
 data BoundedText (n :: Nat) = BoundedText VarInt ByteString
     deriving (Show)
 
+boundedTextVal :: BoundedText n -> ByteString
+boundedTextVal (BoundedText _ v) = v
+
 mkBounded :: forall n. (KnownNat n) => Text -> Maybe (BoundedText n)
 mkBounded text = do
     chars <- rightToMaybe (tryInto @Natural (T.length text))
@@ -218,3 +227,37 @@ countedMap f = fmap CountedMap . counted <=< traverse (\(name, value) -> (name,)
 
 putCountedMap :: (Binary k) => (a -> Put) -> CountedMap k a -> Put
 putCountedMap putValue (CountedMap m) = putCounted (\(name, value) -> put name *> putValue value) m
+
+data Position = Position
+    { x :: Int
+    , y :: Int
+    , z :: Int
+    }
+
+encodePosition :: Position -> Int64
+encodePosition (Position{..}) =
+    -- ((x & 0x3FFFFFF) << 38) | ((z & 0x3FFFFFF) << 12) | (y & 0xFFF)
+    ((into @Int64 x .&. 0x3FFFFFF) `shift` 38) .|. ((into @Int64 z .&. 0x3FFFFFF) `shift` 12) .|. (into @Int64 y .&. 0xFFF)
+
+decodePosition :: Int64 -> Position
+decodePosition val =
+    let x = unsafeInto @Int (val `shiftR` 38)
+        y = unsafeInto @Int ((val `shiftL` 52) `shiftR` 52)
+        z = unsafeInto @Int ((val `shiftL` 26) `shiftR` 38)
+     in Position{..}
+
+instance Binary Position where
+    put = put . encodePosition
+    get = decodePosition <$> get
+
+class (Enum a, Bounded a) => BitMask a where
+    type MaskSize a :: Type
+    type MaskSize a = Word8
+    maskId :: a -> MaskSize a
+
+toBitMask :: (BitMask a, Bits (MaskSize a), Num (MaskSize a)) => [a] -> MaskSize a
+toBitMask = foldl' (\acc v -> acc .|. maskId v) 0
+
+fromBitMask :: forall a. (BitMask a, Bits (MaskSize a), Num (MaskSize a)) => MaskSize a -> [a]
+fromBitMask word =
+    foldl' (\acc a -> if (word .&. maskId a) /= 0 then a : acc else acc) [] [minBound @a .. maxBound]

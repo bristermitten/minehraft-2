@@ -9,6 +9,7 @@ module Connection (
     Next (..),
     handshake,
     toConfiguration,
+    toPlay,
 ) where
 
 import Control.Monad.Except
@@ -71,3 +72,6 @@ handshake conn@Connection{pull, push, leftover} =
 
 toConfiguration :: Connection Login -> Connection Configuration
 toConfiguration Connection{pull, push, leftover} = Connection pull push leftover
+
+toPlay :: Connection Configuration -> Connection Play
+toPlay Connection{pull, push, leftover} = Connection pull push leftover
