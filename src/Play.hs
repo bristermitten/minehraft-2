@@ -12,7 +12,7 @@ import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
 import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoUpdate (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (Angle (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
+import Packet.Types (Angle (..), EntityId (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
 import Player
 import Server
 import World
@@ -79,7 +79,7 @@ servePlay serverState outbox profile conn = do
         liftIO
             $ bracket
                 ( atomically
-                    (onJoin profile serverState outbox)
+                    (onJoin profile serverState entityId outbox)
                 )
                 ( \player ->
                     atomically
@@ -97,9 +97,9 @@ servePlay serverState outbox profile conn = do
                     (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
     either throwError pure (either (fmap absurd) (fmap absurd) result)
 
-onJoin :: GameProfile -> ServerState -> TBMQueue ByteString -> STM Player
-onJoin profile serverState packetQueue = do
-    registered <- register profile serverState.players packetQueue
+onJoin :: GameProfile -> ServerState -> EntityId -> TBMQueue ByteString -> STM Player
+onJoin profile serverState entityId packetQueue = do
+    registered <- register profile serverState.players entityId packetQueue
 
     announce
         serverState.players
@@ -120,7 +120,6 @@ onJoin profile serverState packetQueue = do
 
     for_ others (showPlayers serverState.playerEntity [registered]) -- show the newcomer to everyone already online
     showPlayers serverState.playerEntity others registered -- show everyone already online to the newcomer
-
     pure registered
 
 showPlayers :: Int32 -> [Player] -> Player -> STM ()
@@ -261,4 +260,4 @@ spawnPlayerPacket entityType player =
         , entityData = Nothing
         }
   where
-    PlayerId ident = player.playerId
+    PlayerId (EntityId ident) = player.playerId

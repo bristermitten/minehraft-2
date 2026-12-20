@@ -4,9 +4,9 @@ import Connection
 import Control.Concurrent.STM.TBMQueue (TBMQueue, closeTBMQueue, tryWriteTBMQueue)
 import Data.Map.Strict qualified as Map
 import Packet
-import Packet.Types (GameProfile)
+import Packet.Types (EntityId, GameProfile)
 
-newtype PlayerId = PlayerId Int32 deriving (Show, Eq, Ord)
+newtype PlayerId = PlayerId EntityId deriving (Show, Eq, Ord)
 
 data Player = Player
     { playerId :: PlayerId
@@ -14,14 +14,10 @@ data Player = Player
     , gameProfile :: GameProfile
     }
 
-register :: GameProfile -> TVar (Map PlayerId Player) -> TBMQueue ByteString -> STM Player
-register gameProfile playerMap outbox = do
-    currentPlayers <- readTVar playerMap
-    let newPlayerId = maybe (PlayerId 1) (next . fst) (Map.lookupMax currentPlayers)
-          where
-            next (PlayerId n) = PlayerId (n + 1)
-    let player = Player newPlayerId outbox gameProfile
-    modifyTVar' playerMap (Map.insert newPlayerId player)
+register :: GameProfile -> TVar (Map PlayerId Player) -> EntityId -> TBMQueue ByteString -> STM Player
+register gameProfile playerMap newPlayerId outbox = do
+    let player = Player (PlayerId newPlayerId) outbox gameProfile
+    modifyTVar' playerMap (Map.insert (PlayerId newPlayerId) player)
     pure player
 
 unregister :: TVar (Map PlayerId Player) -> Player -> STM ()

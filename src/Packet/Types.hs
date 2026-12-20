@@ -343,7 +343,7 @@ newtype Angle = Angle Word8
 putAngle :: Angle -> Put
 putAngle (Angle turns) = putWord8 turns
 
-newtype EntityId = EntityId Int32
+newtype EntityId = EntityId Int32 deriving (Show, Eq, Ord)
 
 instance Binary EntityId where
     put (EntityId i) = putInt32be i
