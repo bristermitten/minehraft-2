@@ -10,7 +10,7 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoUpdate (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), RemoveEntities (RemoveEntities), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
 import Packet.Types (Angle (..), EntityId (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
 import Player
@@ -78,17 +78,8 @@ servePlay serverState outbox profile conn = do
     result <-
         liftIO
             $ bracket
-                ( atomically
-                    (onJoin profile serverState entityId outbox)
-                )
-                ( \player ->
-                    atomically
-                        ( unregister serverState.players player
-                            <* announce
-                                serverState.players
-                                (gameProfileName profile <> " left the MineHraft server :(")
-                        )
-                )
+                (atomically (onJoin profile serverState entityId outbox))
+                (atomically . onLeave serverState)
             $ \player -> do
                 putStrLn $ "Entering playLoop for " <> show (player.playerId, player.gameProfile)
                 let playEnv = PlayEnv conn pending serverState player
@@ -96,6 +87,17 @@ servePlay serverState outbox profile conn = do
                     (runExceptT (runReaderT (ticker 0) playEnv))
                     (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
     either throwError pure (either (fmap absurd) (fmap absurd) result)
+
+onLeave :: ServerState -> Player -> STM ()
+onLeave serverState player = do
+    unregister serverState.players player
+
+    broadcastPacket serverState.players (RemoveEntities [let PlayerId x = player.playerId in x])
+    broadcastPacket serverState.players (PlayerInfoRemove [player.gameProfile.uuid])
+
+    announce
+        serverState.players
+        (gameProfileName player.gameProfile <> " left the MineHraft server :(")
 
 onJoin :: GameProfile -> ServerState -> EntityId -> TBMQueue ByteString -> STM Player
 onJoin profile serverState entityId packetQueue = do

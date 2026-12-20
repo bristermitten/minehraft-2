@@ -36,6 +36,8 @@ module Packet (
     SystemChat (..),
     SpawnEntity (..),
     PlayerInfoUpdate (..),
+    RemoveEntities (..),
+    PlayerInfoRemove (..)
 ) where
 
 import Data.Aeson
@@ -582,9 +584,6 @@ putLengthedList putItem items = do
     put (VarInt (unsafeInto @Int32 (length items)))
     traverse_ putItem items
 
--- putAction :: UpdateAction -> Put
--- putAction (AddPlayer profile) = put profile.username *> putProperties profile
-
 instance Send PlayerInfoUpdate where
     type SendState PlayerInfoUpdate = Play
 
@@ -592,6 +591,28 @@ instance Send PlayerInfoUpdate where
         put (VarInt 0x47)
         putWord8 0x1 -- TODO REVISIT
         putLengthedList (\profile -> put profile.uuid *> put profile.username *> putProperties profile) profiles
+
+newtype RemoveEntities
+    = RemoveEntities
+        [EntityId]
+
+instance Send RemoveEntities where
+    type SendState RemoveEntities = Play
+
+    putPacket (RemoveEntities entities) = do
+        put (VarInt 0x4E)
+        putLengthedList (\(EntityId id') -> put (VarInt id')) entities
+
+
+newtype PlayerInfoRemove = PlayerInfoRemove [UUID]
+
+instance Send PlayerInfoRemove where
+    type SendState PlayerInfoRemove = Play
+
+    putPacket (PlayerInfoRemove uuids) = do
+        put (VarInt 0x46)
+        putLengthedList put uuids
+
 instance Receive Play where
     data Incoming Play
         = AcceptTeleportation
