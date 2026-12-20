@@ -77,17 +77,17 @@ servePlay serverState outbox profile conn = do
             $ bracket
                 ( atomically
                     ( register profile serverState.players outbox
-                        <* broadcastPacket
+                        <* announce
                             serverState.players
-                            (SystemChat (gameProfileName profile <> " joined the game!! wow how awesome") False)
+                            (gameProfileName profile <> " joined the game!! wow how awesome")
                     )
                 )
                 ( \player ->
                     atomically
                         ( unregister serverState.players player
-                            <* broadcastPacket
+                            <* announce
                                 serverState.players
-                                (SystemChat (gameProfileName profile <> " left the MineHraft server :(") False)
+                                (gameProfileName profile <> " left the MineHraft server :(")
                         )
                 )
             $ \player -> do
@@ -186,9 +186,9 @@ handlePacket = \case
         author <- (.gameProfile) <$> asks (.player)
         broadcastRes <-
             atomically $
-                broadcastPacket
+                announce
                     serverState.players
-                    (SystemChat ("[" <> gameProfileName author <> "] " <> message) False)
+                    ("[" <> gameProfileName author <> "] " <> message)
         case broadcastRes of
             Right _ok -> pure ()
             Left bad ->
@@ -213,3 +213,6 @@ handlePacket = \case
             for_ chunksToLoad $ \load ->
                 whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
                     sendPacket chunk
+
+announce :: TVar (Map PlayerId Player) -> Text -> STM (Either Text ())
+announce players message = broadcastPacket players (SystemChat message False)
