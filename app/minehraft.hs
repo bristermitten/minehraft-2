@@ -5,20 +5,20 @@ module Main (main) where
 import Connection
 import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
-import Control.Concurrent.STM (TBQueue, newTBQueueIO, readTBQueue, writeTBQueue)
+import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
 import Login (serveConfiguration, serveLogin)
-import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, getPeerName, listen, setSocketOption, socket, tupleToHostAddress)
+import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
 import Packet
 import Packet.Types
 import Play (servePlay)
 import Registry
+import Server
 import Status (serveStatus)
 import Tags (loadTags)
 import Witch
 import World
-import Control.Concurrent.STM.TBMQueue
 
 main :: IO ()
 main = do
@@ -36,29 +36,35 @@ main = do
     plains <- maybe (die "no plains biome") pure (findBiome "plains" registries)
     status <- maybe (die "server status too long") pure (statusResponse status)
     listener <- socket AF_INET Stream defaultProtocol
+
+    playerMap <- newTVarIO mempty
+    let initialServerState = ServerState playerMap registryData tags plains
+
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
     putStrLn "Listening on 127.0.0.1:25565"
     listen listener 16
     vacuous $ infinitely $ do
         (client, _) <- accept listener
-        forkFinally (serve status registryData tags plains client) $ \result -> do
+        forkFinally (serve status initialServerState client) $ \result -> do
             whenLeft_ result print
             close client
 
-serve :: StatusResponse -> [RegistryData] -> UpdateTags -> BiomeId -> Socket -> IO ()
-serve status registries tags biome client = do
+serve :: StatusResponse -> ServerState -> Socket -> IO ()
+serve status serverState client = do
     outbox <- newTBMQueueIO 256
     conn <- newConnection (Socket.recv client 4096) (atomically . writeTBMQueue outbox)
+
     let session = do
             result <-
                 runExceptT $
                     handshake conn >>= \case
                         (SwitchToStatus _ statusConn) -> serveStatus status statusConn
-                        (SwitchToLogin _ loginConn) ->
-                            serveLogin loginConn
-                                >>= serveConfiguration registries tags
-                                >>= servePlay biome
+                        (SwitchToLogin _ loginConn) -> do
+                            (profile, configConn) <- serveLogin loginConn
+                            playConn <- serveConfiguration serverState configConn
+                            servePlay serverState outbox profile playConn
+            whenLeft_ result (\err -> putStrLn ("Connection failed: " <> show err))
             atomically (closeTBMQueue outbox) -- the end
     concurrently_ session (writer client outbox)
 

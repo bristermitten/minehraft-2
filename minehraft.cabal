@@ -41,7 +41,7 @@ common shared
     OverloadedStrings
     TypeFamilies
 
-  ghc-options:        -Wunused-top-binds
+  ghc-options:        -Wunused-top-binds -Wall
   mixins:
     base hiding (Prelude),
     relude (Relude as Prelude),
@@ -67,3 +67,5 @@ library
     Status
     Tags
     World
+    Player
+    Server

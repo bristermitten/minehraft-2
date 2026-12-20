@@ -5,16 +5,36 @@ module Play where
 import Connection
 import Control.Concurrent
 import Control.Concurrent.Async
-import Control.Concurrent.STM (swapTVar)
+import Control.Concurrent.STM (modifyTVar, swapTVar)
+import Control.Concurrent.STM.TBMQueue
+import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), UnloadChunk (..))
+import Data.List (maximum)
+import Data.Map.Strict qualified as Map
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (VarInt (VarInt), counted, mcString, mkIdentifier)
+import Packet.Types (GameProfile, VarInt (VarInt), counted, mkIdentifier)
+import Player
+import Server
 import World
 
-servePlay :: (MonadIO m, MonadError Text m) => BiomeId -> Connection Play -> m ()
-servePlay biome conn = do
+register :: GameProfile -> TVar (Map PlayerId Player) -> TBMQueue ByteString -> STM Player
+register gameProfile playerMap outbox = do
+    currentPlayers <- readTVar playerMap
+    let newPlayerId = maybe (PlayerId 0) (next . fst) (Map.lookupMax currentPlayers)
+          where
+            next (PlayerId n) = PlayerId (n + 1)
+    let player = Player newPlayerId outbox gameProfile
+    modifyTVar' playerMap (Map.insert newPlayerId player)
+    pure player
+
+unregister :: TVar (Map PlayerId Player) -> Player -> STM ()
+unregister players player =
+    modifyTVar' players (Map.delete player.playerId)
+
+servePlay :: (MonadIO m, MonadError Text m) => ServerState -> TBMQueue ByteString -> GameProfile -> Connection Play -> m ()
+servePlay serverState outbox profile conn = do
     dimensionName <- maybe (throwError "Malformed dimension id") pure (mkIdentifier "minecraft:overworld")
     dimensions <- maybe (throwError "Malformed dimensions") pure (counted [dimensionName])
     let loginPacket =
@@ -62,34 +82,39 @@ servePlay biome conn = do
     send conn (SetCenterChunk (ChunkPos 0 0))
 
     for_ (chunksAround 5 (ChunkPos 0 0)) $ \pos -> do
-        packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor biome))
+        packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor serverState.plainsBiome))
         send conn packet
 
     pending <- newTVarIO Nothing
     let initialPlayState = PlayState (Just (VarInt 67)) (ChunkPos 0 0)
+
     result <-
-        liftIO $
-            race
-                (runExceptT (ticker conn pending 0))
-                (runExceptT (playLoop conn pending initialPlayState biome))
+        liftIO
+            $ bracket
+                (atomically (register profile serverState.players outbox))
+                (atomically . unregister serverState.players)
+            $ \player -> do
+                putStrLn $ "Entering playLoop for " <> show (player.playerId, player.gameProfile)
+                let playEnv = PlayEnv conn pending serverState player
+                race
+                    (runExceptT (runReaderT (ticker 0) playEnv))
+                    (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
     either throwError pure (either (fmap absurd) id result)
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
-    (MonadIO m, MonadError Text m) =>
-    Connection Play ->
-    -- | the previously sent keepalive id if present.
-    TVar (Maybe Int64) ->
+    (MonadIO m, MonadError Text m, MonadReader PlayEnv m) =>
     -- | the ID to use
     Int64 ->
     m Void
-ticker conn pending keepAliveId = do
+ticker keepAliveId = do
+    pending <- asks (.pendingKeepAlive)
     previousId <- atomically (swapTVar pending (Just keepAliveId)) -- mark that we're sending the new one, and retrieve the old one
     -- if the old one is present then we've reached a new ticker iteration without the client replying, so they presumably timed out
     when (isJust previousId) $ throwError "keep-alive timed out"
-    send conn (KeepAlive keepAliveId)
+    sendPacket (KeepAlive keepAliveId)
     liftIO (threadDelay 10_000_000)
-    ticker conn pending (keepAliveId + 1)
+    ticker (keepAliveId + 1)
 
 {- | Handle the client's reply to a keep alive.
 Returns 'True' if the reply was well formed, or 'False' if there was a mismatch
@@ -108,49 +133,72 @@ ackKeepAlive pending reply = do
             pure True
         else pure False
 
+-- | Current state about a player
 data PlayState = PlayState
     { pendingTeleport :: Maybe VarInt
     , currentChunk :: ChunkPos
     }
 
-kickClient :: (MonadIO m, MonadError Text m) => Connection Play -> Text -> m ()
-kickClient conn message = do
+-- | Current unmodifiable environment that the player has access too
+data PlayEnv = PlayEnv
+    { connection :: Connection Play
+    , pendingKeepAlive :: TVar (Maybe Int64)
+    , serverState :: ServerState
+    , player :: Player
+    }
+
+kickClient :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m) => Text -> m ()
+kickClient message = do
+    conn <- asks (.connection)
     send conn (DisconnectPlayer message)
 
-playLoop :: (MonadIO m, MonadError Text m) => Connection Play -> TVar (Maybe Int64) -> PlayState -> BiomeId -> m ()
-playLoop conn pending playState biome =
-    recv conn >>= \case
+recvPacket :: (MonadReader PlayEnv m, MonadIO m, MonadError Text m) => m (Incoming Play)
+recvPacket = asks (.connection) >>= recv
+
+sendPacket :: (MonadReader PlayEnv m, Send p, SendState p ~ Play, MonadIO m, MonadError Text m) => p -> m ()
+sendPacket packet =
+    asks (.connection)
+        >>= (`send` packet)
+
+playLoop :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m, MonadState PlayState m) => m ()
+playLoop =
+    recvPacket >>= \case
         KeepAliveSB{keepAliveId} -> do
-            matched <- atomically (ackKeepAlive pending keepAliveId)
+            playEnv <- ask
+            matched <- atomically (ackKeepAlive playEnv.pendingKeepAlive keepAliveId)
             unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
-            playLoop conn pending playState biome
-        AcceptTeleportation{..} ->
+            playLoop
+        AcceptTeleportation{..} -> do
+            playState <- get
             case playState.pendingTeleport of
                 Just expected ->
                     if teleportId == expected
-                        then playLoop conn pending playState{pendingTeleport = Nothing} biome
-                        else kickClient conn "AcceptTeleportation state mismatch"
-                Nothing -> kickClient conn "Unexpected AcceptTeleportation"
+                        then do
+                            put playState{pendingTeleport = Nothing}
+                            playLoop
+                        else kickClient "AcceptTeleportation state mismatch"
+                Nothing -> kickClient "Unexpected AcceptTeleportation"
         SetPlayerPosition{..} -> updatePlayerPosition x z
         SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
-        packet -> print packet *> playLoop conn pending playState biome
+        packet -> print packet *> playLoop
   where
     updatePlayerPosition x z = do
         let chunkX = floor @_ @Int32 x `shiftR` 4
         let chunkZ = floor @_ @Int32 z `shiftR` 4
 
+        playState <- get
+        playEnv <- ask
         let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
 
-        let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
+        when (newState.currentChunk /= playState.currentChunk) $ do
+            sendPacket (SetCenterChunk newState.currentChunk)
+            let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
 
-        when (newState.currentChunk /= playState.currentChunk) $
-            send conn (SetCenterChunk newState.currentChunk)
+            for_ chunksToUnload $ \unload ->
+                sendPacket (UnloadChunk unload)
 
-        for_ chunksToUnload $ \unload ->
-            send conn (UnloadChunk unload)
+            for_ chunksToLoad $ \load ->
+                whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
+                    sendPacket chunk
 
-        for_ chunksToLoad $ \load ->
-            whenJust (chunkData load (chunkWithFloor biome)) $ \chunk ->
-                send conn chunk
-
-        playLoop conn pending newState biome
+        playLoop

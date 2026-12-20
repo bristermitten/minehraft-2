@@ -150,7 +150,7 @@ data GameProfile = GameProfile
     { uuid :: UUID
     , username :: Username
     , properties :: Maybe Textures
-    }
+    } deriving Show
 
 instance Binary GameProfile where
     put (GameProfile uuid username properties) = do
@@ -174,7 +174,7 @@ instance Binary GameProfile where
 data Textures = Textures
     { value :: BoundedText 32767
     , signature :: Maybe (BoundedText 1024)
-    }
+    }deriving Show
 
 instance Binary Textures where
     put (Textures val sig) = do

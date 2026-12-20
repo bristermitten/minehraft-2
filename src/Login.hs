@@ -7,30 +7,32 @@ import Control.Monad.Error.Class
 import Data.UUID.V4 qualified as UUID
 import Packet
 import Packet.Types
+import Server
 
-serveLogin :: (MonadIO m, MonadError Text m) => Connection Login -> m (Connection Configuration)
+serveLogin :: (MonadIO m, MonadError Text m) => Connection Login -> m (GameProfile, Connection Configuration)
 serveLogin conn =
     recv conn >>= \case
         LoginStart name uuid -> do
             sessionId <- liftIO UUID.nextRandom
-            send conn (LoginSuccess (GameProfile uuid name Nothing) sessionId)
+            let gameProfile = GameProfile uuid name Nothing
+            send conn (LoginSuccess gameProfile sessionId)
             recv conn >>= \case
                 LoginAcknowledged -> do
                     putStrLn ("Login done for " <> show name)
-                    pure (toConfiguration conn)
+                    pure (gameProfile, toConfiguration conn)
                 other -> unexpected "LoginAcknowledged" other
         other -> unexpected "LoginStart" other
   where
     unexpected wanted got = throwError $ "Expected " <> wanted <> ", got " <> show got
 
-serveConfiguration :: (MonadIO m, MonadError Text m) => [RegistryData] -> UpdateTags -> Connection Configuration -> m (Connection Play)
-serveConfiguration registries tags conn = do
+serveConfiguration :: (MonadIO m, MonadError Text m) => ServerState -> Connection Configuration -> m (Connection Play)
+serveConfiguration serverState conn = do
     pack <- maybe (throwError "bad known pack") pure (knownPack "minecraft" "core" "26.3")
     send conn (OfferKnownPack pack)
     packs <- awaitKnownPacks conn
     unless (pack `elem` packs) $ throwError ("client lacks the core pack: " <> show packs)
-    traverse_ (send conn) registries
-    send conn tags
+    traverse_ (send conn) serverState.registries
+    send conn serverState.tags
     send conn FinishConfiguration
     awaitFinishAck conn
     pure (toPlay conn)
