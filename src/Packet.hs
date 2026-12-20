@@ -37,7 +37,11 @@ module Packet (
     SpawnEntity (..),
     PlayerInfoUpdate (..),
     RemoveEntities (..),
-    PlayerInfoRemove (..)
+    PlayerInfoRemove (..),
+    TeleportEntity (..),
+    PositionPath (..),
+    SetMovementFlag( ..),
+    SetHeadRotation (..),
 ) where
 
 import Data.Aeson
@@ -500,7 +504,7 @@ instance BitMask PlayerInputType where
     maskId Sneak = 0x20
     maskId Sprint = 0x40
 
-data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded)
+data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded, Eq)
 
 instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
@@ -603,7 +607,6 @@ instance Send RemoveEntities where
         put (VarInt 0x4E)
         putLengthedList (\(EntityId id') -> put (VarInt id')) entities
 
-
 newtype PlayerInfoRemove = PlayerInfoRemove [UUID]
 
 instance Send PlayerInfoRemove where
@@ -612,6 +615,47 @@ instance Send PlayerInfoRemove where
     putPacket (PlayerInfoRemove uuids) = do
         put (VarInt 0x46)
         putLengthedList put uuids
+
+data TeleportEntity = TeleportEntity
+    { entityId :: EntityId
+    , positionPath :: PositionPath
+    , yaw :: Float
+    , pitch :: Float
+    , onGround :: Bool
+    }
+
+data PositionPath = Linear {x :: Double, y :: Double, z :: Double} | Stepped {steps :: [Void]}
+
+instance Send TeleportEntity where
+    type SendState TeleportEntity = Play
+
+    putPacket (TeleportEntity{..}) = do
+        put (VarInt 0x23)
+        putEntityIdAsVarInt entityId
+        case positionPath of
+            Linear{..} -> do
+                put (VarInt 0)
+                putDoublebe x
+                putDoublebe y
+                putDoublebe z
+            Stepped{..} -> error "todo"
+
+        putFloatbe yaw
+        putFloatbe pitch
+        put onGround
+
+data SetHeadRotation = SetHeadRotation
+    { entityId :: EntityId
+    , headYaw :: Angle
+    }
+
+instance Send SetHeadRotation where
+    type SendState SetHeadRotation = Play
+
+    putPacket (SetHeadRotation{..}) = do
+        put (VarInt 0x55)
+        putEntityIdAsVarInt entityId
+        putAngle headYaw
 
 instance Receive Play where
     data Incoming Play

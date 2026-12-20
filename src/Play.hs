@@ -10,9 +10,9 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), RemoveEntities (RemoveEntities), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), PositionPath (..), RemoveEntities (RemoveEntities), Send (SendState), SendLogin (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), TeleportEntity (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (Angle (..), EntityId (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
+import Packet.Types
 import Player
 import Server
 import World
@@ -112,10 +112,12 @@ onJoin profile serverState entityId packetQueue = do
         (\player -> player.playerId /= registered.playerId)
         (playerInfo [registered])
 
+    spawnPacket <- spawnPlayerPacket serverState.playerEntity registered
+
     broadcastPacketWhen
         serverState.players
         (\player -> player.playerId /= registered.playerId)
-        (spawnPlayerPacket serverState.playerEntity registered)
+        spawnPacket
 
     -- tell the new player about all the existing players
     others <- filter (\p -> p.playerId /= registered.playerId) . toList <$> readTVar serverState.players
@@ -127,7 +129,7 @@ onJoin profile serverState entityId packetQueue = do
 showPlayers :: Int32 -> [Player] -> Player -> STM ()
 showPlayers entityType subjects viewer = do
     queuePacket viewer (playerInfo subjects)
-    traverse_ (queuePacket viewer . spawnPlayerPacket entityType) subjects
+    for_ subjects (spawnPlayerPacket entityType >=> queuePacket viewer)
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
@@ -209,8 +211,12 @@ handlePacket = \case
                         put playState{pendingTeleport = Nothing}
                     else vacuous (kickClient "AcceptTeleportation state mismatch")
             Nothing -> vacuous (kickClient "Unexpected AcceptTeleportation")
-    SetPlayerPosition{..} -> updatePlayerPosition x z
-    SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
+    SetPlayerPosition{..} -> updatePlayerPosition x feetY z *> broadcastNewMovement (OnGround `elem` flags)
+    SetPlayerRotation{..} -> updatePlayerRotation yaw pitch *> broadcastNewMovement (OnGround `elem` rotationFlags)
+    SetPlayerPositionAndRotation{..} ->
+        updatePlayerPosition x feetY z
+            *> updatePlayerRotation yaw pitch
+            *> broadcastNewMovement (OnGround `elem` rotationFlags)
     ClientTickEnd -> pure () -- useless to print it
     ChatMessage message -> do
         serverState <- asks (.serverState)
@@ -221,13 +227,27 @@ handlePacket = \case
                 ("[" <> gameProfileName author <> "] " <> message)
     packet -> print packet
   where
-    updatePlayerPosition x z = do
+    broadcastNewMovement onGround = do
+        playEnv <- ask
+        let players = playEnv.serverState.players
+        atomically $ broadcastMovement players playEnv.player onGround
+
+    updatePlayerRotation yaw pitch = do
+        playEnv <- ask
+        atomically $ do
+            writeTVar playEnv.player.yaw yaw
+            writeTVar playEnv.player.pitch pitch
+            writeTVar playEnv.player.headYaw yaw
+
+    updatePlayerPosition x feetY z = do
         let chunkX = floor @_ @Int32 x `shiftR` 4
         let chunkZ = floor @_ @Int32 z `shiftR` 4
 
         playState <- get
         playEnv <- ask
         let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
+
+        atomically $ writeTVar playEnv.player.position (PlayerPosition x feetY z)
 
         when (newState.currentChunk /= playState.currentChunk) $ do
             sendPacket (SetCenterChunk newState.currentChunk)
@@ -240,26 +260,51 @@ handlePacket = \case
                 whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
                     sendPacket chunk
 
+broadcastMovement :: TVar (Map PlayerId Player) -> Player -> Bool -> STM ()
+broadcastMovement players movingPlayer onGround = do
+    pos <- readTVar movingPlayer.position
+    yaw <- readTVar movingPlayer.yaw
+    headYaw <- readTVar movingPlayer.headYaw
+    pitch <- readTVar movingPlayer.pitch
+
+    let teleport =
+            TeleportEntity
+                (playerIdToEntityId movingPlayer.playerId)
+                (Linear pos.x pos.y pos.z)
+                yaw
+                pitch
+                onGround
+
+    let rotate = SetHeadRotation (playerIdToEntityId movingPlayer.playerId) (toAngle headYaw)
+
+    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) teleport
+    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) rotate
+
 announce :: TVar (Map PlayerId Player) -> Text -> STM ()
 announce players message = broadcastPacket players (SystemChat message False)
 
 playerInfo :: [Player] -> PlayerInfoUpdate
 playerInfo players = AddPlayers (fmap (.gameProfile) players)
 
-spawnPlayerPacket :: Int32 -> Player -> SpawnEntity
-spawnPlayerPacket entityType player =
-    SpawnEntity
-        { entityId = VarInt ident
-        , entityUUID = player.gameProfile.uuid
-        , entityType = VarInt entityType
-        , x = 0
-        , y = 64
-        , z = 0
-        , yaw = Angle 0
-        , headYaw = Angle 0
-        , pitch = Angle 0
-        , velocity = LpVec3 0 0 0
-        , entityData = Nothing
-        }
+spawnPlayerPacket :: Int32 -> Player -> STM SpawnEntity
+spawnPlayerPacket entityType player = do
+    pos <- readTVar player.position
+    yaw <- readTVar player.yaw
+    pitch <- readTVar player.pitch
+    headYaw <- readTVar player.headYaw
+    pure $
+        SpawnEntity
+            { entityId = VarInt ident
+            , entityUUID = player.gameProfile.uuid
+            , entityType = VarInt entityType
+            , x = pos.x
+            , y = pos.y
+            , z = pos.z
+            , yaw = toAngle yaw
+            , headYaw = toAngle headYaw
+            , pitch = toAngle pitch
+            , velocity = LpVec3 0 0 0
+            , entityData = Nothing
+            }
   where
     PlayerId (EntityId ident) = player.playerId

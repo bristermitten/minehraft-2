@@ -8,15 +8,33 @@ import Packet.Types (EntityId, GameProfile)
 
 newtype PlayerId = PlayerId EntityId deriving (Show, Eq, Ord)
 
+playerIdToEntityId :: PlayerId -> EntityId
+playerIdToEntityId (PlayerId x) = x
+
 data Player = Player
     { playerId :: PlayerId
     , packetSink :: TBMQueue ByteString
     , gameProfile :: GameProfile
+    , position :: TVar PlayerPosition
+    , yaw :: TVar Float
+    , headYaw :: TVar Float
+    , pitch :: TVar Float
     }
+
+data PlayerPosition = PlayerPosition
+    { x :: Double
+    , y :: Double
+    , z :: Double
+    }
+    deriving (Eq, Show)
 
 register :: GameProfile -> TVar (Map PlayerId Player) -> EntityId -> TBMQueue ByteString -> STM Player
 register gameProfile playerMap newPlayerId outbox = do
-    let player = Player (PlayerId newPlayerId) outbox gameProfile
+    position <- newTVar (PlayerPosition 0 0 0)
+    yaw <- newTVar 0
+    headYaw <- newTVar 0
+    pitch <- newTVar 0
+    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch
     modifyTVar' playerMap (Map.insert (PlayerId newPlayerId) player)
     pure player
 

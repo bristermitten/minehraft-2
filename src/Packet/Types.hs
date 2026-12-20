@@ -35,7 +35,9 @@ module Packet.Types (
     putLpVec3,
     Angle (..),
     putAngle,
-    EntityId(..)
+    toAngle,
+    EntityId(..),
+    putEntityIdAsVarInt
 ) where
 
 import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
@@ -340,10 +342,16 @@ lowBits a val =
 
 newtype Angle = Angle Word8
 
+toAngle :: Float -> Angle
+toAngle degrees = Angle (lowBits Word8 (floor (degrees * 256/360)))
+
 putAngle :: Angle -> Put
 putAngle (Angle turns) = putWord8 turns
 
 newtype EntityId = EntityId Int32 deriving (Show, Eq, Ord)
+
+putEntityIdAsVarInt :: EntityId -> Put
+putEntityIdAsVarInt (EntityId id) = put (VarInt id)
 
 instance Binary EntityId where
     put (EntityId i) = putInt32be i
