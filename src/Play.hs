@@ -10,7 +10,7 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoUpdate (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..), UpdateAction (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoUpdate (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
 import Packet.Types (Angle (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
 import Player
@@ -98,41 +98,35 @@ servePlay serverState outbox profile conn = do
     either throwError pure (either (fmap absurd) (fmap absurd) result)
 
 onJoin :: GameProfile -> ServerState -> TBMQueue ByteString -> STM Player
-onJoin profile serverState outbox = do
-    registered <- register profile serverState.players outbox
-    _ <-
-        announce
-            serverState.players
-            (gameProfileName profile <> " joined the game!! wow how awesome")
+onJoin profile serverState packetQueue = do
+    registered <- register profile serverState.players packetQueue
 
-    let update =
-            PlayerInfoUpdate
-                ( profile.uuid
-                ,
-                    [ AddPlayer  registered.gameProfile
-                    ]
-                )
+    announce
+        serverState.players
+        (gameProfileName profile <> " joined the game!! wow how awesome")
 
-    _ <- broadcastPacketWhen serverState.players (\player -> player.playerId /= registered.playerId) update
+    broadcastPacketWhen
+        serverState.players
+        (\player -> player.playerId /= registered.playerId)
+        (playerInfo [registered])
 
-    let entity =
-            SpawnEntity
-                { entityId = let (PlayerId id') = registered.playerId in VarInt id'
-                , entityUUID = registered.gameProfile.uuid
-                , entityType = VarInt serverState.playerEntity
-                , x = 0
-                , y = 64
-                , z = 0
-                , yaw = Angle 0
-                , headYaw = Angle 0
-                , pitch = Angle 0
-                , velocity = LpVec3 0 0 0
-                , entityData = Nothing
-                }
+    broadcastPacketWhen
+        serverState.players
+        (\player -> player.playerId /= registered.playerId)
+        (spawnPlayerPacket serverState.playerEntity registered)
 
-    _ <- broadcastPacketWhen serverState.players (\player -> player.playerId /= registered.playerId) entity
+    -- tell the new player about all the existing players
+    others <- filter (\p -> p.playerId /= registered.playerId) . toList <$> readTVar serverState.players
+
+    for_ others (showPlayers serverState.playerEntity [registered]) -- show the newcomer to everyone already online
+    showPlayers serverState.playerEntity others registered -- show everyone already online to the newcomer
 
     pure registered
+
+showPlayers :: Int32 -> [Player] -> Player -> STM ()
+showPlayers entityType subjects viewer = do
+    queuePacket viewer (playerInfo subjects)
+    traverse_ (queuePacket viewer . spawnPlayerPacket entityType) subjects
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
@@ -220,15 +214,10 @@ handlePacket = \case
     ChatMessage message -> do
         serverState <- asks (.serverState)
         author <- (.gameProfile) <$> asks (.player)
-        broadcastRes <-
-            atomically $
-                announce
-                    serverState.players
-                    ("[" <> gameProfileName author <> "] " <> message)
-        case broadcastRes of
-            Right _ok -> pure ()
-            Left bad ->
-                putStrLn ("Failed to encode chat broadcast: " <> show bad)
+        atomically $
+            announce
+                serverState.players
+                ("[" <> gameProfileName author <> "] " <> message)
     packet -> print packet
   where
     updatePlayerPosition x z = do
@@ -250,5 +239,26 @@ handlePacket = \case
                 whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
                     sendPacket chunk
 
-announce :: TVar (Map PlayerId Player) -> Text -> STM (Either Text ())
+announce :: TVar (Map PlayerId Player) -> Text -> STM ()
 announce players message = broadcastPacket players (SystemChat message False)
+
+playerInfo :: [Player] -> PlayerInfoUpdate
+playerInfo players = AddPlayers (fmap (.gameProfile) players)
+
+spawnPlayerPacket :: Int32 -> Player -> SpawnEntity
+spawnPlayerPacket entityType player =
+    SpawnEntity
+        { entityId = VarInt ident
+        , entityUUID = player.gameProfile.uuid
+        , entityType = VarInt entityType
+        , x = 0
+        , y = 64
+        , z = 0
+        , yaw = Angle 0
+        , headYaw = Angle 0
+        , pitch = Angle 0
+        , velocity = LpVec3 0 0 0
+        , entityData = Nothing
+        }
+  where
+    PlayerId ident = player.playerId

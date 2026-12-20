@@ -36,7 +36,6 @@ module Packet (
     SystemChat (..),
     SpawnEntity (..),
     PlayerInfoUpdate (..),
-    UpdateAction (..),
 ) where
 
 import Data.Aeson
@@ -576,25 +575,23 @@ instance Send SpawnEntity where
         putAngle headYaw
         maybe (put (VarInt 0)) put entityData
 
-newtype PlayerInfoUpdate = PlayerInfoUpdate
-    {updateActions :: (UUID, [UpdateAction])}
+newtype PlayerInfoUpdate = AddPlayers [GameProfile]
 
-newtype UpdateAction
-    = AddPlayer {gameProfile :: GameProfile}
+putLengthedList :: (a -> Put) -> [a] -> Put
+putLengthedList putItem items = do
+    put (VarInt (unsafeInto @Int32 (length items)))
+    traverse_ putItem items
 
-putAction :: UpdateAction -> Put
-putAction (AddPlayer profile) = put profile.username *> putProperties profile
+-- putAction :: UpdateAction -> Put
+-- putAction (AddPlayer profile) = put profile.username *> putProperties profile
 
 instance Send PlayerInfoUpdate where
     type SendState PlayerInfoUpdate = Play
 
-    putPacket (PlayerInfoUpdate (uuid, actions)) = do
+    putPacket (AddPlayers profiles) = do
         put (VarInt 0x47)
-        putWord8 (1) -- todo REVISIT
-        put (VarInt 1) -- length of player actions array
-        put uuid
-        for_ actions putAction
-
+        putWord8 0x1 -- TODO REVISIT
+        putLengthedList (\profile -> put profile.uuid *> put profile.username *> putProperties profile) profiles
 instance Receive Play where
     data Incoming Play
         = AcceptTeleportation

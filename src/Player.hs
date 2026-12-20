@@ -1,7 +1,7 @@
 module Player where
 
 import Connection
-import Control.Concurrent.STM.TBMQueue (TBMQueue, tryWriteTBMQueue)
+import Control.Concurrent.STM.TBMQueue (TBMQueue, closeTBMQueue, tryWriteTBMQueue)
 import Data.Map.Strict qualified as Map
 import Packet
 import Packet.Types (GameProfile)
@@ -28,17 +28,38 @@ unregister :: TVar (Map PlayerId Player) -> Player -> STM ()
 unregister players player =
     modifyTVar' players (Map.delete player.playerId)
 
-broadcastPacket :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> p -> STM (Either Text ())
+broadcastPacket :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> p -> STM ()
 broadcastPacket playerMap = broadcastPacketWhen playerMap (const True)
 
-broadcastPacketWhen :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Bool) -> p -> STM (Either Text ())
-broadcastPacketWhen playerMap condition contents = do
-    players <- readTVar playerMap
-    case encodePacket contents of
-        Right encoded -> do
-            for_ players $ \player ->
-                when (condition player) $
-                    void $
-                        tryWriteTBMQueue player.packetSink encoded
-            pure (Right ())
-        Left e -> pure (Left e)
+broadcastPacketWhen :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Bool) -> p -> STM ()
+broadcastPacketWhen playerMap condition contents = broadcastPacketsWhen playerMap (\player -> if condition player then Just contents else Nothing)
+
+broadcastPackets :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> p) -> STM ()
+broadcastPackets playerMap packetFunction = broadcastPacketsWhen playerMap (Just . packetFunction)
+
+broadcastMultiPacketsIf :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Bool) -> ([Player] -> p) -> STM ()
+broadcastMultiPacketsIf playerMap condition packetFor = do
+    r <- filter condition . toList <$> readTVar playerMap
+    let packet = packetFor r
+    for_ r $ \target -> queuePacket target packet
+
+broadcastPacketsIf :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Bool) -> (Player -> p) -> STM ()
+broadcastPacketsIf playerMap condition packetFor =
+    broadcastPacketsWhen
+        playerMap
+        (\player -> if condition player then Just (packetFor player) else Nothing)
+
+broadcastPacketsWhen :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Maybe p) -> STM ()
+broadcastPacketsWhen playerMap packetFor = do
+    readTVar playerMap >>= traverse_ (\player -> for_ (packetFor player) (queuePacket player))
+
+queuePacket :: (Send p, SendState p ~ Play) => Player -> p -> STM ()
+queuePacket player packet =
+    case encodePacket packet of
+        Left _ -> disconnect
+        Right encoded ->
+            tryWriteTBMQueue player.packetSink encoded >>= \case
+                Just False -> disconnect -- queue full
+                _ -> pure () -- written successfully, or already closed
+  where
+    disconnect = closeTBMQueue player.packetSink
