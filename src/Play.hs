@@ -180,6 +180,7 @@ playLoop =
                 Nothing -> kickClient "Unexpected AcceptTeleportation"
         SetPlayerPosition{..} -> updatePlayerPosition x z
         SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
+        ClientTickEnd -> playLoop -- useless to print it
         packet -> print packet *> playLoop
   where
     updatePlayerPosition x z = do
