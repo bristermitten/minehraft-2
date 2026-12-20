@@ -25,6 +25,7 @@ module Packet (
     OfferKnownPack (..),
     getFrame,
     statusResponse,
+    PlayerInputType (..),
     SendLogin (..),
     GameMode (..),
     SyncPlayerPosition (..),
@@ -40,8 +41,14 @@ module Packet (
     PlayerInfoRemove (..),
     TeleportEntity (..),
     PositionPath (..),
-    SetMovementFlag( ..),
+    SetMovementFlag (..),
     SetHeadRotation (..),
+    SetEntityMetadata (..),
+    Pose (..),
+    EntityMetadata (..),
+    MetaKey (..),
+    MetaEntry (..),
+    EntityFlag (..),
 ) where
 
 import Data.Aeson
@@ -247,7 +254,7 @@ instance Send UpdateTags where
         put (VarInt 0xE)
         putCountedMap (putCounted putTag) registries
       where
-        putTag (Tag id entries) = put id *> putCounted put entries
+        putTag (Tag tagId entries) = put tagId *> putCounted put entries
 
 data KnownPack
     = KnownPack
@@ -486,23 +493,23 @@ instance Send KeepAlive where
     putPacket (KeepAlive value) = put (VarInt 0x2D) *> putInt64be value
 
 data PlayerInputType
-    = Forward
-    | Backward
-    | Left
-    | Right
-    | Jump
-    | Sneak
-    | Sprint
-    deriving (Show, Enum, Bounded)
+    = InputForward
+    | InputBackward
+    | InputLeft
+    | InputRight
+    | InputJump
+    | InputSneak
+    | InputSprint
+    deriving (Eq, Show, Enum, Bounded)
 
 instance BitMask PlayerInputType where
-    maskId Forward = 0x01
-    maskId Backward = 0x2
-    maskId Packet.Left = 0x4
-    maskId Packet.Right = 0x8
-    maskId Jump = 0x10
-    maskId Sneak = 0x20
-    maskId Sprint = 0x40
+    maskId InputForward = 0x01
+    maskId InputBackward = 0x2
+    maskId InputLeft = 0x4
+    maskId InputRight = 0x8
+    maskId InputJump = 0x10
+    maskId InputSneak = 0x20
+    maskId InputSprint = 0x40
 
 data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded, Eq)
 
@@ -560,9 +567,6 @@ data SpawnEntity = SpawnEntity
     , headYaw :: Angle
     , entityData :: Maybe VarInt -- todo tidy
     }
-
-data SpawnEntityTypeAndData
-    = SpawnPlayer
 
 instance Send SpawnEntity where
     type SendState SpawnEntity = Play
@@ -656,6 +660,131 @@ instance Send SetHeadRotation where
         put (VarInt 0x55)
         putEntityIdAsVarInt entityId
         putAngle headYaw
+
+data SetEntityMetadata = SetEntityMetadata
+    { entity :: EntityId
+    , metadata :: EntityMetadata
+    }
+
+newtype EntityMetadata = EntityMetadata [MetaEntry]
+
+instance Send SetEntityMetadata where
+    type SendState SetEntityMetadata = Play
+
+    putPacket (SetEntityMetadata{metadata = EntityMetadata entries, ..}) = do
+        put (VarInt 0x65)
+        putEntityIdAsVarInt entity
+
+        for_ entries putMetaEntry
+
+        putWord8 0xff -- end of array
+
+data MetaKey e a where
+    SharedFlags :: MetaKey e [EntityFlag]
+    PoseKey :: MetaKey e Pose
+
+keyIndex :: MetaKey e a -> Word8
+keyIndex SharedFlags = 0
+keyIndex PoseKey = 6
+
+data MetaEntry where
+    (:=) :: MetaKey e a -> a -> MetaEntry
+
+putMetaEntry :: MetaEntry -> Put
+putMetaEntry (key := value) = do
+    putWord8 (keyIndex key)
+    putMetaValue (toMetaValue key value)
+
+data EntityFlag
+    = OnFire
+    | PressingSneakKey
+    | Sprinting
+    | SwimmingFlag
+    | Invisible
+    | Glowing
+    | ElytraFlying
+    deriving (Bounded, Enum)
+
+instance BitMask EntityFlag where
+    maskId = \case
+        OnFire -> 0x01
+        PressingSneakKey -> 0x02
+        Sprinting -> 0x08 -- note: 0x04 is unused (previously riding)
+        SwimmingFlag -> 0x10
+        Invisible -> 0x20
+        Glowing -> 0x40
+        ElytraFlying -> 0x80
+
+toMetaValue :: MetaKey e a -> a -> MetaValue
+toMetaValue SharedFlags flags = MByte (toBitMask flags)
+toMetaValue PoseKey pose = MPose pose
+
+data MetaValue
+    = MByte Word8
+    | MVarInt VarInt
+    | MFloat Float
+    | MBoolean Bool
+    | MPose Pose
+
+metaTag :: MetaValue -> VarInt
+metaTag (MByte _) = VarInt 0
+metaTag (MVarInt _) = VarInt 1
+metaTag (MFloat _) = VarInt 3
+metaTag (MBoolean _) = VarInt 8
+metaTag (MPose _) = VarInt 20
+
+putMetaValue :: MetaValue -> Put
+putMetaValue val = do
+    put (metaTag val)
+    case val of
+        MByte b -> putWord8 b
+        MVarInt v -> put v
+        MFloat f -> putFloatbe f
+        MBoolean b -> put b
+        MPose p -> putPose p
+
+data Pose
+    = Standing
+    | FallFlying
+    | Sleeping
+    | Swimming
+    | SpinAttack
+    | Sneaking
+    | LongJumping
+    | Dying
+    | Croaking
+    | UsingTongue
+    | Sitting
+    | Roaring
+    | Sniffing
+    | Emerging
+    | Digging
+    | Sliding
+    | Shooting
+    | Inhaling
+
+putPose :: Pose -> Put
+putPose = put . VarInt . poseVal
+
+poseVal :: Pose -> Int32
+poseVal Standing = 0
+poseVal FallFlying = 1
+poseVal Sleeping = 2
+poseVal Swimming = 3
+poseVal SpinAttack = 4
+poseVal Sneaking = 5
+poseVal LongJumping = 6
+poseVal Dying = 7
+poseVal Croaking = 8
+poseVal UsingTongue = 9
+poseVal Sitting = 10
+poseVal Roaring = 11
+poseVal Sniffing = 12
+poseVal Emerging = 13
+poseVal Digging = 14
+poseVal Sliding = 15
+poseVal Shooting = 16
+poseVal Inhaling = 17
 
 instance Receive Play where
     data Incoming Play

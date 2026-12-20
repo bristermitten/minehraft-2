@@ -1,4 +1,3 @@
-{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE RequiredTypeArguments #-}
@@ -36,14 +35,14 @@ module Packet.Types (
     Angle (..),
     putAngle,
     toAngle,
-    EntityId(..),
-    putEntityIdAsVarInt
+    EntityId (..),
+    putEntityIdAsVarInt,
 ) where
 
 import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
 import Data.Binary
-import Data.Binary.Get (getByteString, getWord64be, getInt32be)
-import Data.Binary.Put (putByteString, putWord32be, putWord64be, putInt32be)
+import Data.Binary.Get (getByteString, getInt32be, getWord64be)
+import Data.Binary.Put (putByteString, putInt32be, putWord32be, putWord64be)
 import Data.Bits
 import Data.ByteString qualified as BS
 import Data.Char (isAsciiLower, isDigit)
@@ -172,10 +171,10 @@ gameProfileName gp = decodeUtf8 (boundedTextVal gp.username)
 putProperties :: GameProfile -> Put
 putProperties (GameProfile _ _ properties) = do
     case properties of
-            Just p -> do
-                put (VarInt 1)
-                put p
-            Nothing -> put (VarInt 0)
+        Just p -> do
+            put (VarInt 1)
+            put p
+        Nothing -> put (VarInt 0)
 
 instance Binary GameProfile where
     put gp@(GameProfile uuid username properties) = do
@@ -343,7 +342,7 @@ lowBits a val =
 newtype Angle = Angle Word8
 
 toAngle :: Float -> Angle
-toAngle degrees = Angle (lowBits Word8 (floor (degrees * 256/360)))
+toAngle degrees = Angle (lowBits Word8 (floor (degrees * 256 / 360)))
 
 putAngle :: Angle -> Put
 putAngle (Angle turns) = putWord8 turns

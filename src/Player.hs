@@ -19,6 +19,7 @@ data Player = Player
     , yaw :: TVar Float
     , headYaw :: TVar Float
     , pitch :: TVar Float
+    , isSneaking :: TVar Bool
     }
 
 data PlayerPosition = PlayerPosition
@@ -34,7 +35,8 @@ register gameProfile playerMap newPlayerId outbox = do
     yaw <- newTVar 0
     headYaw <- newTVar 0
     pitch <- newTVar 0
-    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch
+    sneaking <- newTVar False
+    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch sneaking
     modifyTVar' playerMap (Map.insert (PlayerId newPlayerId) player)
     pure player
 

@@ -10,7 +10,35 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), PositionPath (..), RemoveEntities (RemoveEntities), Send (SendState), SendLogin (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), TeleportEntity (..), UnloadChunk (..))
+import Packet (
+    ConnState (Play),
+    DisconnectPlayer (..),
+    EntityFlag (..),
+    EntityMetadata (..),
+    GameEvent (..),
+    GameMode (..),
+    Incoming (..),
+    KeepAlive (..),
+    MetaEntry (..),
+    MetaKey (..),
+    PlayerInfoRemove (PlayerInfoRemove),
+    PlayerInfoUpdate (..),
+    PlayerInputType (InputSneak),
+    Pose (..),
+    PositionPath (..),
+    RemoveEntities (RemoveEntities),
+    Send (SendState),
+    SendLogin (..),
+    SetCenterChunk (..),
+    SetEntityMetadata (..),
+    SetHeadRotation (SetHeadRotation),
+    SetMovementFlag (OnGround),
+    SpawnEntity (..),
+    SyncPlayerPosition (..),
+    SystemChat (..),
+    TeleportEntity (..),
+    UnloadChunk (..),
+ )
 import Packet.Chunk (chunkData)
 import Packet.Types
 import Player
@@ -92,7 +120,7 @@ onLeave :: ServerState -> Player -> STM ()
 onLeave serverState player = do
     unregister serverState.players player
 
-    broadcastPacket serverState.players (RemoveEntities [let PlayerId x = player.playerId in x])
+    broadcastPacket serverState.players (RemoveEntities [playerIdToEntityId player.playerId])
     broadcastPacket serverState.players (PlayerInfoRemove [player.gameProfile.uuid])
 
     announce
@@ -218,6 +246,28 @@ handlePacket = \case
             *> updatePlayerRotation yaw pitch
             *> broadcastNewMovement (OnGround `elem` rotationFlags)
     ClientTickEnd -> pure () -- useless to print it
+    PlayerInput inputs -> do
+        playEnv <- ask
+        let player = playEnv.player
+
+        let isSneaking = InputSneak `elem` inputs
+
+        atomically $ writeTVar player.isSneaking isSneaking
+
+        let updateSneakingPacket =
+                SetEntityMetadata
+                    (playerIdToEntityId player.playerId)
+                    ( EntityMetadata
+                        [ SharedFlags := [PressingSneakKey | isSneaking]
+                        , PoseKey := if isSneaking then Sneaking else Standing
+                        ]
+                    )
+
+        atomically $
+            broadcastPacketWhen
+                playEnv.serverState.players
+                (\p -> p.playerId /= player.playerId)
+                updateSneakingPacket
     ChatMessage message -> do
         serverState <- asks (.serverState)
         author <- (.gameProfile) <$> asks (.player)
@@ -275,10 +325,13 @@ broadcastMovement players movingPlayer onGround = do
                 pitch
                 onGround
 
-    let rotate = SetHeadRotation (playerIdToEntityId movingPlayer.playerId) (toAngle headYaw)
+    let rotatePacket =
+            SetHeadRotation
+                (playerIdToEntityId movingPlayer.playerId)
+                (toAngle headYaw)
 
     broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) teleport
-    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) rotate
+    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) rotatePacket
 
 announce :: TVar (Map PlayerId Player) -> Text -> STM ()
 announce players message = broadcastPacket players (SystemChat message False)
