@@ -34,13 +34,15 @@ module Packet (
     DisconnectPlayer (..),
     UnloadChunk (..),
     SystemChat (..),
+    SpawnEntity (..),
+    PlayerInfoUpdate (..),
+    UpdateAction (..),
 ) where
 
 import Data.Aeson
 import Data.Binary
-import Data.Binary.Get (getByteString, getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
-import Data.Binary.Put (putByteString, putDoublebe, putFloatbe, putInt32be, putInt64be, putStringUtf8, putWord16be)
-import Data.Bits (Bits ((.|.)), (.&.))
+import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
+import Data.Binary.Put (putByteString, putDoublebe, putFloatbe, putInt32be, putInt64be, putWord16be)
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
@@ -48,7 +50,7 @@ import Data.UUID (UUID)
 import Packet.Types
 import Registry
 import Tags
-import Witch (into, tryInto, unsafeInto)
+import Witch (unsafeInto)
 import World
 import Prelude hiding (get, put)
 
@@ -224,8 +226,9 @@ newtype UpdateTags
             Identifier
             (CountedList Tag)
         )
+    deriving (Show)
 
-data Tag = Tag Identifier (CountedList VarInt)
+data Tag = Tag Identifier (CountedList VarInt) deriving (Show)
 
 createUpdateTags :: Map Identifier TagIds -> Maybe UpdateTags
 createUpdateTags = fmap UpdateTags . countedMap (counted <=< (traverse tag . Map.toList))
@@ -281,7 +284,7 @@ instance Send FinishConfiguration where
     putPacket FinishConfiguration = put (VarInt 0x3)
 
 data SendLogin = SendLogin
-    { entityId :: Int32
+    { entityId :: EntityId
     , hardcore :: Bool
     , dimensionNames :: CountedList Identifier
     , maxPlayers :: VarInt
@@ -538,6 +541,59 @@ instance Send SystemChat where
         putWord16be (unsafeInto @Word16 (BS.length bytes))
         putByteString bytes
         put overlay
+
+data SpawnEntity = SpawnEntity
+    { entityId :: VarInt
+    , entityUUID :: UUID
+    , entityType :: VarInt
+    , x :: Double
+    , y :: Double
+    , z :: Double
+    , velocity :: LpVec3
+    , pitch :: Angle
+    , yaw :: Angle
+    , headYaw :: Angle
+    , entityData :: Maybe VarInt -- todo tidy
+    }
+
+data SpawnEntityTypeAndData
+    = SpawnPlayer
+
+instance Send SpawnEntity where
+    type SendState SpawnEntity = Play
+
+    putPacket (SpawnEntity{..}) = do
+        put (VarInt 0x1)
+        put entityId
+        put entityUUID
+        put entityType
+        putDoublebe x
+        putDoublebe y
+        putDoublebe z
+        putLpVec3 velocity
+        putAngle pitch
+        putAngle yaw
+        putAngle headYaw
+        maybe (put (VarInt 0)) put entityData
+
+newtype PlayerInfoUpdate = PlayerInfoUpdate
+    {updateActions :: (UUID, [UpdateAction])}
+
+newtype UpdateAction
+    = AddPlayer {gameProfile :: GameProfile}
+
+putAction :: UpdateAction -> Put
+putAction (AddPlayer profile) = put profile.username *> putProperties profile
+
+instance Send PlayerInfoUpdate where
+    type SendState PlayerInfoUpdate = Play
+
+    putPacket (PlayerInfoUpdate (uuid, actions)) = do
+        put (VarInt 0x47)
+        putWord8 (1) -- todo REVISIT
+        put (VarInt 1) -- length of player actions array
+        put uuid
+        for_ actions putAction
 
 instance Receive Play where
     data Incoming Play

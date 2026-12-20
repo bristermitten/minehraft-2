@@ -1,5 +1,7 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE RequiredTypeArguments #-}
 
 module Packet.Types (
     VarInt (..),
@@ -14,6 +16,7 @@ module Packet.Types (
     identifierPath,
     GameProfile (..),
     gameProfileName,
+    putProperties,
     Username,
     BoundedText,
     boundedTextVal,
@@ -27,15 +30,22 @@ module Packet.Types (
     BitMask (..),
     toBitMask,
     fromBitMask,
+    lowBits,
+    LpVec3 (..),
+    putLpVec3,
+    Angle (..),
+    putAngle,
+    EntityId(..)
 ) where
 
 import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), withText)
 import Data.Binary
-import Data.Binary.Get (getByteString, getInt64be, getWord64be)
-import Data.Binary.Put (putByteString, putInt64be, putWord64be)
+import Data.Binary.Get (getByteString, getWord64be, getInt32be)
+import Data.Binary.Put (putByteString, putWord32be, putWord64be, putInt32be)
 import Data.Bits
 import Data.ByteString qualified as BS
 import Data.Char (isAsciiLower, isDigit)
+import Data.List (maximum)
 import Data.Map qualified as Map
 import Data.Text qualified as T
 import Data.UUID
@@ -157,15 +167,19 @@ data GameProfile = GameProfile
 gameProfileName :: GameProfile -> Text
 gameProfileName gp = decodeUtf8 (boundedTextVal gp.username)
 
-instance Binary GameProfile where
-    put (GameProfile uuid username properties) = do
-        put uuid
-        put username
-        case properties of
+putProperties :: GameProfile -> Put
+putProperties (GameProfile _ _ properties) = do
+    case properties of
             Just p -> do
                 put (VarInt 1)
                 put p
             Nothing -> put (VarInt 0)
+
+instance Binary GameProfile where
+    put gp@(GameProfile uuid username properties) = do
+        put uuid
+        put username
+        putProperties gp
 
     get = do
         uuid <- get
@@ -214,7 +228,7 @@ instance (KnownNat n) => Binary (BoundedText n) where
 {- | A list with its length, a "Prefixed Array" in the protocol terminology.
 You can assume that the length will fit inside a 'VarInt'.
 -}
-data CountedList a = CountedList VarInt [a]
+data CountedList a = CountedList VarInt [a] deriving (Show)
 
 -- | Create a 'CountedList' or fail if the length would be too long
 counted :: [a] -> Maybe (CountedList a)
@@ -226,10 +240,14 @@ putCounted :: (a -> Put) -> CountedList a -> Put
 putCounted putItem (CountedList count items) = put count *> traverse_ putItem items
 
 -- | A map-like structure, internally represented as a 'CountedList' of keys and values
-newtype CountedMap k a = CountedMap (CountedList (k, a))
+newtype CountedMap k a = CountedMap (CountedList (k, a)) deriving (Show)
 
 countedMap :: (a -> Maybe b) -> Map k a -> Maybe (CountedMap k b)
-countedMap f = fmap CountedMap . counted <=< traverse (\(name, value) -> (name,) <$> f value) . Map.toList
+countedMap f =
+    fmap CountedMap
+        . counted
+        <=< traverse (\(name, value) -> (name,) <$> f value)
+        . Map.toList
 
 putCountedMap :: (Binary k) => (a -> Put) -> CountedMap k a -> Put
 putCountedMap putValue (CountedMap m) = putCounted (\(name, value) -> put name *> putValue value) m
@@ -267,3 +285,66 @@ toBitMask = foldl' (\acc v -> acc .|. maskId v) 0
 fromBitMask :: forall a. (BitMask a, Bits (MaskSize a), Num (MaskSize a)) => MaskSize a -> [a]
 fromBitMask word =
     foldl' (\acc a -> if (word .&. maskId a) /= 0 then a : acc else acc) [] [minBound @a .. maxBound]
+
+data LpVec3 = LpVec3 Double Double Double
+
+lpVec3_MAX_QUANTIZED_VALUE :: Double
+lpVec3_MAX_QUANTIZED_VALUE = 32766.0
+
+lpVec3_SCALE_BITS :: Int64
+lpVec3_SCALE_BITS = 0x03
+
+lpVec3_CONTINUATION_FLAG :: Int64
+lpVec3_CONTINUATION_FLAG = 0x04
+
+packLpVec3Elem :: Double -> Int64
+packLpVec3Elem value =
+    floor (((value * 0.5 + 0.5) * lpVec3_MAX_QUANTIZED_VALUE) + 0.5)
+
+putLpVec3 :: LpVec3 -> Put
+putLpVec3 (LpVec3 x y z) = do
+    let maxCoordinate = maximum [abs x, abs y, abs z]
+
+    if any isNaN [x, y, z] || maxCoordinate < 1.0 / lpVec3_MAX_QUANTIZED_VALUE
+        then
+            putWord8 0
+        else do
+            let scaleFactor = ceiling @_ @Int64 maxCoordinate
+            case tryInto @Double scaleFactor of
+                Left _ -> putWord8 0
+                Right scale -> do
+                    let needContinuation = (scaleFactor .&. lpVec3_SCALE_BITS) /= scaleFactor
+                    let packedScale = if needContinuation then scaleFactor .&. lpVec3_SCALE_BITS .|. lpVec3_CONTINUATION_FLAG else scaleFactor
+                    let packedX = packLpVec3Elem (x / scale) `shiftL` 3
+                    let packedY = packLpVec3Elem (y / scale) `shiftL` 18
+                    let packedZ = packLpVec3Elem (z / scale) `shiftL` 33
+
+                    let packed = packedZ .|. packedY .|. packedX .|. packedScale
+                    putWord8 (lowBits Word8 packed)
+                    putWord8 (lowBits Word8 (packed `shiftR` 8))
+                    putWord32be (lowBits Word32 (packed `shiftR` 16))
+                    when needContinuation $
+                        put (VarInt (lowBits Int32 scaleFactor `shiftR` 2))
+
+{- | like a cast to a smaller type in Java, truncating to a smaller type
+>>> lowBits Word8 65566
+30
+>>> lowBits Word8 (-1)
+255
+-}
+lowBits :: forall a -> (FiniteBits a) => Int64 -> a
+lowBits a val =
+    let bitSizeOfA = finiteBitSize @a emptyTarget
+        emptyTarget = zeroBits @a
+     in foldl' setBit emptyTarget (filter (testBit val) [0 .. bitSizeOfA])
+
+newtype Angle = Angle Word8
+
+putAngle :: Angle -> Put
+putAngle (Angle turns) = putWord8 turns
+
+newtype EntityId = EntityId Int32
+
+instance Binary EntityId where
+    put (EntityId i) = putInt32be i
+    get = EntityId <$> getInt32be

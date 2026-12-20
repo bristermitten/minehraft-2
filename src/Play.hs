@@ -10,9 +10,9 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), PlayerInfoUpdate (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SpawnEntity (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..), UpdateAction (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (GameProfile (..), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
+import Packet.Types (Angle (..), GameProfile (..), LpVec3 (LpVec3), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
 import Player
 import Server
 import World
@@ -21,9 +21,12 @@ servePlay :: (MonadIO m, MonadError Text m) => ServerState -> TBMQueue ByteStrin
 servePlay serverState outbox profile conn = do
     dimensionName <- maybe (throwError "Malformed dimension id") pure (mkIdentifier "minecraft:overworld")
     dimensions <- maybe (throwError "Malformed dimensions") pure (counted [dimensionName])
+
+    entityId <- atomically (freshEntity serverState)
+
     let loginPacket =
             SendLogin
-                { entityId = 1
+                { entityId = entityId
                 , hardcore = False
                 , dimensionNames = dimensions
                 , maxPlayers = VarInt 20
@@ -76,11 +79,7 @@ servePlay serverState outbox profile conn = do
         liftIO
             $ bracket
                 ( atomically
-                    ( register profile serverState.players outbox
-                        <* announce
-                            serverState.players
-                            (gameProfileName profile <> " joined the game!! wow how awesome")
-                    )
+                    (onJoin profile serverState outbox)
                 )
                 ( \player ->
                     atomically
@@ -97,6 +96,43 @@ servePlay serverState outbox profile conn = do
                     (runExceptT (runReaderT (ticker 0) playEnv))
                     (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
     either throwError pure (either (fmap absurd) (fmap absurd) result)
+
+onJoin :: GameProfile -> ServerState -> TBMQueue ByteString -> STM Player
+onJoin profile serverState outbox = do
+    registered <- register profile serverState.players outbox
+    _ <-
+        announce
+            serverState.players
+            (gameProfileName profile <> " joined the game!! wow how awesome")
+
+    let update =
+            PlayerInfoUpdate
+                ( profile.uuid
+                ,
+                    [ AddPlayer  registered.gameProfile
+                    ]
+                )
+
+    _ <- broadcastPacketWhen serverState.players (\player -> player.playerId /= registered.playerId) update
+
+    let entity =
+            SpawnEntity
+                { entityId = let (PlayerId id') = registered.playerId in VarInt id'
+                , entityUUID = registered.gameProfile.uuid
+                , entityType = VarInt serverState.playerEntity
+                , x = 0
+                , y = 64
+                , z = 0
+                , yaw = Angle 0
+                , headYaw = Angle 0
+                , pitch = Angle 0
+                , velocity = LpVec3 0 0 0
+                , entityData = Nothing
+                }
+
+    _ <- broadcastPacketWhen serverState.players (\player -> player.playerId /= registered.playerId) entity
+
+    pure registered
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::

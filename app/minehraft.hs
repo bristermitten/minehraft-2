@@ -7,6 +7,7 @@ import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
 import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
+import Data.Map qualified as Map
 import Login (serveConfiguration, serveLogin)
 import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
@@ -16,7 +17,7 @@ import Play (servePlay)
 import Registry
 import Server
 import Status (serveStatus)
-import Tags (loadTags)
+import Tags (Ids, builtInIds, entryId, loadTags)
 import Witch
 import World
 
@@ -28,17 +29,25 @@ main = do
             Right ok -> pure ok
     registryData <- maybe (die "registry too large") pure (traverse createRegistryData registries)
 
-    tags <-
-        runExceptT (loadTags "./vanilla-server/vanilla/data" "./vanilla-server/generated/reports/registries.json" registries) >>= \case
+    builtIn <-
+        runExceptT (builtInIds "./vanilla-server/generated/reports/registries.json") >>= \case
+            Left err -> die $ "Could not load built-in registries: " <> show err
+            Right ok -> pure ok
+
+    (tagsMap, tags) <-
+        runExceptT (loadTags "./vanilla-server/vanilla/data" builtIn registries) >>= \case
             Left err -> die $ "Could not load tags: " <> toString err
-            Right ok -> maybe (die "too many tags") pure (createUpdateTags ok)
+            Right ok -> maybe (die "too many tags") (\t -> pure (ok, t)) (createUpdateTags ok)
+
+    playerEntityId <- maybe (die "No player id") pure (findEntityType "minecraft:player" builtIn)
 
     plains <- maybe (die "no plains biome") pure (findBiome "plains" registries)
     status <- maybe (die "server status too long") pure (statusResponse status)
     listener <- socket AF_INET Stream defaultProtocol
 
     playerMap <- newTVarIO mempty
-    let initialServerState = ServerState playerMap registryData tags plains
+    firstEntityId <- newTVarIO (EntityId 1)
+    let initialServerState = ServerState playerMap registryData tags plains playerEntityId firstEntityId
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
@@ -87,3 +96,9 @@ findBiome name registries = do
     biomes <- find ((== registry) . (.registryName)) registries
     index <- elemIndex entry biomes.registryEntries -- the id of a biome is its index in the list
     BiomeId <$> rightToMaybe (tryInto @Int32 index)
+
+findEntityType :: Text -> Map Identifier Ids -> Maybe Int32
+findEntityType name tags = do
+    playerIdentifier <- mkIdentifier name
+    entityType <- mkIdentifier "minecraft:entity_type"
+    entryId entityType playerIdentifier tags

@@ -6,7 +6,7 @@ import Data.Map.Strict qualified as Map
 import Packet
 import Packet.Types (GameProfile)
 
-newtype PlayerId = PlayerId Int deriving (Show, Eq, Ord)
+newtype PlayerId = PlayerId Int32 deriving (Show, Eq, Ord)
 
 data Player = Player
     { playerId :: PlayerId
@@ -17,7 +17,7 @@ data Player = Player
 register :: GameProfile -> TVar (Map PlayerId Player) -> TBMQueue ByteString -> STM Player
 register gameProfile playerMap outbox = do
     currentPlayers <- readTVar playerMap
-    let newPlayerId = maybe (PlayerId 0) (next . fst) (Map.lookupMax currentPlayers)
+    let newPlayerId = maybe (PlayerId 1) (next . fst) (Map.lookupMax currentPlayers)
           where
             next (PlayerId n) = PlayerId (n + 1)
     let player = Player newPlayerId outbox gameProfile
@@ -29,11 +29,16 @@ unregister players player =
     modifyTVar' players (Map.delete player.playerId)
 
 broadcastPacket :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> p -> STM (Either Text ())
-broadcastPacket playerMap contents = do
+broadcastPacket playerMap = broadcastPacketWhen playerMap (const True)
+
+broadcastPacketWhen :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> (Player -> Bool) -> p -> STM (Either Text ())
+broadcastPacketWhen playerMap condition contents = do
     players <- readTVar playerMap
     case encodePacket contents of
         Right encoded -> do
             for_ players $ \player ->
-                tryWriteTBMQueue player.packetSink encoded
+                when (condition player) $
+                    void $
+                        tryWriteTBMQueue player.packetSink encoded
             pure (Right ())
         Left e -> pure (Left e)

@@ -13,7 +13,7 @@ then @bedrock@.
 We retrieve the ID mappings from @generated\/reports\/registries.json@ for built-in registries, and
 from positions in the loaded 'Registry' lists for synced ones.
 -}
-module Tags (TagName (..), TagIds, loadTags) where
+module Tags (TagName (..), TagIds, loadTags, builtInIds, entryId, Ids) where
 
 import Control.Monad.Error.Class
 import Data.Aeson (FromJSON (..), FromJSONKey, eitherDecodeFileStrict, withText)
@@ -49,7 +49,7 @@ newtype EntryName = EntryName Identifier
 
 -- | The name of a tag, such as @minecraft:is_fire@.
 newtype TagName = TagName Identifier
-    deriving newtype (Eq, Ord, FromJSON, Binary)
+    deriving newtype (Show, Eq, Ord, FromJSON, Binary)
 
 -- | The numeric protocol ID of each entry in a registry.
 type Ids = Map EntryName Int32
@@ -74,13 +74,13 @@ loadTags ::
     (MonadIO m, MonadError Text m) =>
     -- | The extracted @data@ directory
     FilePath ->
-    -- | The data generator's @registries.json@
-    FilePath ->
-    -- | The registries, which should be sourced from the same @data@ directory ('loadRegistries')
+    {- | the built in ids from 'builtInIds'
+    | The registries, which should be sourced from the same @data@ directory ('loadRegistries')
+    -}
+    Map Identifier Ids ->
     [Registry] ->
     m (Map Identifier TagIds)
-loadTags dataDir reportPath synced = do
-    builtIn <- builtInIds reportPath
+loadTags dataDir builtIn synced = do
     Map.filter (not . Map.null) <$> Map.traverseWithKey readRegistryTags (syncedIds synced <> builtIn)
   where
     readRegistryTags registry ids = do
@@ -88,6 +88,17 @@ loadTags dataDir reportPath synced = do
         liftEither . first ((identifierText registry <> ": ") <>) $ resolveIds ids tags
 
     tagDirectory registry = dataDir </> "minecraft" </> "tags" </> toString (identifierPath registry)
+
+entryId ::
+    -- | registry id
+    Identifier ->
+    -- | entry id
+    Identifier ->
+    -- | ids to search
+    Map Identifier Ids ->
+    Maybe Int32
+entryId registry entry registries =
+    Map.lookup registry registries >>= Map.lookup (EntryName entry)
 
 -- | A synced entry's number is its position in the Registry Data we send.
 syncedIds :: [Registry] -> Map Identifier Ids
