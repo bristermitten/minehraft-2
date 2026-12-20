@@ -5,16 +5,15 @@ module Play where
 import Connection
 import Control.Concurrent
 import Control.Concurrent.Async
-import Control.Concurrent.STM (modifyTVar, swapTVar)
+import Control.Concurrent.STM (swapTVar)
 import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Data.List (maximum)
 import Data.Map.Strict qualified as Map
-import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), UnloadChunk (..))
+import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (GameProfile, VarInt (VarInt), counted, mkIdentifier)
+import Packet.Types (GameProfile (..), VarInt (VarInt), boundedTextVal, counted, mkIdentifier)
 import Player
 import Server
 import World
@@ -91,8 +90,21 @@ servePlay serverState outbox profile conn = do
     result <-
         liftIO
             $ bracket
-                (atomically (register profile serverState.players outbox))
-                (atomically . unregister serverState.players)
+                ( atomically
+                    ( register profile serverState.players outbox
+                        <* broadcastPacket
+                            serverState.players
+                            (SystemChat (decodeUtf8 $ boundedTextVal profile.username <> " joined the game!! wow how awesome") False)
+                    )
+                )
+                ( \player ->
+                    atomically
+                        ( unregister serverState.players player
+                            <* broadcastPacket
+                                serverState.players
+                                (SystemChat (decodeUtf8 $ boundedTextVal profile.username <> " left the MineHraft server :(") False)
+                        )
+                )
             $ \player -> do
                 putStrLn $ "Entering playLoop for " <> show (player.playerId, player.gameProfile)
                 let playEnv = PlayEnv conn pending serverState player
@@ -181,6 +193,18 @@ playLoop =
         SetPlayerPosition{..} -> updatePlayerPosition x z
         SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
         ClientTickEnd -> playLoop -- useless to print it
+        ChatMessage message -> do
+            serverState <- asks (.serverState)
+            author <- (.username) . (.gameProfile) <$> asks (.player)
+            broadcastRes <-
+                atomically $
+                    broadcastPacket
+                        serverState.players
+                        (SystemChat ("[" <> decodeUtf8 (boundedTextVal author) <> "] " <> message) False)
+            case broadcastRes of
+                Right _ok -> playLoop
+                Left bad ->
+                    putStrLn ("Failed to encode chat broadcast: " <> show bad) *> playLoop
         packet -> print packet *> playLoop
   where
     updatePlayerPosition x z = do
@@ -203,3 +227,14 @@ playLoop =
                     sendPacket chunk
 
         playLoop
+
+
+broadcastPacket :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> p -> STM (Either Text ())
+broadcastPacket playerMap contents = do
+    players <- readTVar playerMap
+    case encodePacket contents of
+        Right encoded -> do
+            for_ players $ \player ->
+                tryWriteTBMQueue player.packetSink encoded
+            pure (Right ())
+        Left e -> pure (Left e)

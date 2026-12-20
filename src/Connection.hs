@@ -10,6 +10,7 @@ module Connection (
     handshake,
     toConfiguration,
     toPlay,
+    encodePacket,
 ) where
 
 import Control.Monad.Except
@@ -48,14 +49,19 @@ recv conn = do
             chunk <- liftIO conn.pull
             feed (k (guard (not (BS.null chunk)) $> chunk))
 
-send :: (Send p, MonadIO m, MonadError Text m) => Connection (SendState p) -> p -> m ()
-send conn packet = case tryInto @Int32 (BS.length body) of
+encodePacket :: (Send p) => p -> Either Text ByteString
+encodePacket packet = case tryInto @Int32 (BS.length body) of
     Right len
         | len <= 0x1fffff -> -- max packet size = 2^21 - 1
-            liftIO (conn.push (toStrict (runPut (put (VarInt len))) <> body))
-    _ -> throwError "packet too large"
+            Right (toStrict (runPut (put (VarInt len))) <> body)
+    _ -> Left "packet too large"
   where
     body = toStrict (runPut (putPacket packet))
+
+send :: (Send p, MonadIO m, MonadError Text m) => Connection (SendState p) -> p -> m ()
+send conn packet = do
+    encoded <- liftEither (encodePacket packet)
+    liftIO (conn.push encoded)
 
 data Next
     = SwitchToStatus Handshake (Connection Status)

@@ -31,25 +31,26 @@ module Packet (
     GameEvent (..),
     SetCenterChunk (..),
     KeepAlive (..),
-    DisconnectPlayer(..),
-    UnloadChunk(..)
+    DisconnectPlayer (..),
+    UnloadChunk (..),
+    SystemChat (..),
 ) where
 
 import Data.Aeson
 import Data.Binary
 import Data.Binary.Get (getByteString, getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be, isolate)
-import Data.Binary.Put (putDoublebe, putFloatbe, putInt64be, putWord16be, putStringUtf8, putByteString, putInt32be)
+import Data.Binary.Put (putByteString, putDoublebe, putFloatbe, putInt32be, putInt64be, putStringUtf8, putWord16be)
 import Data.Bits (Bits ((.|.)), (.&.))
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
 import Data.UUID (UUID)
 import Packet.Types
 import Registry
 import Tags
 import Witch (into, tryInto, unsafeInto)
-import Prelude hiding (get, put)
 import World
-import qualified Data.Text as Text
+import Prelude hiding (get, put)
 
 type data ConnState = Handshaking | Status | Login | Configuration | Play
 
@@ -501,8 +502,9 @@ instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
     maskId PushingAgainstWall = 0x2
 
-newtype DisconnectPlayer = DisconnectPlayer 
-    Text
+newtype DisconnectPlayer
+    = DisconnectPlayer
+        Text
 
 instance Send DisconnectPlayer where
     type SendState DisconnectPlayer = Play
@@ -516,13 +518,26 @@ instance Send DisconnectPlayer where
 
 newtype UnloadChunk = UnloadChunk ChunkPos
 
-instance Send UnloadChunk  where
+instance Send UnloadChunk where
     type SendState UnloadChunk = Play
 
     putPacket (UnloadChunk (ChunkPos{..})) = do
         put (VarInt 0x26)
         putInt32be z
         putInt32be x
+
+data SystemChat = SystemChat Text Bool
+
+instance Send SystemChat where
+    type SendState SystemChat = Play
+
+    putPacket (SystemChat contents overlay) = do
+        let bytes = encodeUtf8 @_ @ByteString (Text.take 16000 contents)
+        put (VarInt 0x7C)
+        putWord8 8
+        putWord16be (unsafeInto @Word16 (BS.length bytes))
+        putByteString bytes
+        put overlay
 
 instance Receive Play where
     data Incoming Play
@@ -543,6 +558,7 @@ instance Receive Play where
         | SetPlayerMovementFlags [SetMovementFlag]
         | KeepAliveSB {keepAliveId :: Int64}
         | PlayerInput [PlayerInputType]
+        | ChatMessage Text
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -563,6 +579,10 @@ instance Receive Play where
     getIncoming (VarInt 0x1F) = SetPlayerPositionAndRotation <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
     getIncoming (VarInt 0x21) = SetPlayerMovementFlags <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x1C) = KeepAliveSB <$> getInt64be
+    getIncoming (VarInt 0x9) = do
+        contents <- getString 256
+        _rest <- getRemainingLazyByteString -- dont care about this yet
+        pure (ChatMessage contents)
     getIncoming packetId = UnknownPacketPlay packetId . toStrict <$> getRemainingLazyByteString
 
 -- | Read a length-prefixed packet, verifying the remaining data is of the given length
