@@ -39,15 +39,22 @@ newConnection pullChunk pushChunk' = Connection pullChunk pushChunk' <$> newIORe
 recv :: forall s m. (Receive s, MonadIO m, MonadError Text m) => Connection s -> m (Incoming s)
 recv conn = do
     buffered <- readIORef conn.leftover
-    feed (runGetIncremental (getFrame getIncoming) `pushChunk` buffered)
+    feed (decoder `pushChunk` buffered)
   where
+    decoder = runGetIncremental (getFrame getIncoming)
+
     feed :: Decoder (Incoming s) -> m (Incoming s)
     feed = \case
         Done rest _ packet -> writeIORef conn.leftover rest $> packet
         Fail _ _ err -> throwError (toText err)
-        Partial k -> do
+        Partial continue -> do
             chunk <- liftIO conn.pull
-            feed (k (guard (not (BS.null chunk)) $> chunk))
+            feed (continue (endOfInput chunk))
+
+    endOfInput chunk =
+        if BS.null chunk
+            then Nothing -- client closed connection
+            else Just chunk
 
 encodePacket :: (Send p) => p -> Either Text ByteString
 encodePacket packet = case tryInto @Int32 (BS.length body) of
