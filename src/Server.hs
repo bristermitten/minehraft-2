@@ -1,8 +1,8 @@
 module Server where
-import Player
-import Packet
-import World
 
+import Packet
+import Player
+import World
 
 data ServerState = ServerState
     { players :: TVar (Map PlayerId Player)

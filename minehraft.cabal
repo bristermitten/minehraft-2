@@ -63,9 +63,9 @@ library
     Packet.Chunk
     Packet.Types
     Play
+    Player
     Registry
+    Server
     Status
     Tags
     World
-    Player
-    Server
