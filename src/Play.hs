@@ -10,10 +10,9 @@ import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Data.Map.Strict qualified as Map
 import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (GameProfile (..), VarInt (VarInt), boundedTextVal, counted, gameProfileName, mkIdentifier)
+import Packet.Types (GameProfile (..), VarInt (VarInt), counted, gameProfileName, mkIdentifier)
 import Player
 import Server
 import World
@@ -97,7 +96,7 @@ servePlay serverState outbox profile conn = do
                 race
                     (runExceptT (runReaderT (ticker 0) playEnv))
                     (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
-    either throwError pure (either (fmap absurd) id result)
+    either throwError pure (either (fmap absurd) (fmap absurd) result)
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
@@ -145,10 +144,11 @@ data PlayEnv = PlayEnv
     , player :: Player
     }
 
-kickClient :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m) => Text -> m ()
+kickClient :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m) => Text -> m Void
 kickClient message = do
     conn <- asks (.connection)
     send conn (DisconnectPlayer message)
+    throwError "Player kicked, connection closing"
 
 recvPacket :: (MonadReader PlayEnv m, MonadIO m, MonadError Text m) => m (Incoming Play)
 recvPacket = asks (.connection) >>= recv
@@ -158,40 +158,42 @@ sendPacket packet =
     asks (.connection)
         >>= (`send` packet)
 
-playLoop :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m, MonadState PlayState m) => m ()
+playLoop :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m, MonadState PlayState m) => m Void
 playLoop =
-    recvPacket >>= \case
-        KeepAliveSB{keepAliveId} -> do
-            playEnv <- ask
-            matched <- atomically (ackKeepAlive playEnv.pendingKeepAlive keepAliveId)
-            unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
-            playLoop
-        AcceptTeleportation{..} -> do
-            playState <- get
-            case playState.pendingTeleport of
-                Just expected ->
-                    if teleportId == expected
-                        then do
-                            put playState{pendingTeleport = Nothing}
-                            playLoop
-                        else kickClient "AcceptTeleportation state mismatch"
-                Nothing -> kickClient "Unexpected AcceptTeleportation"
-        SetPlayerPosition{..} -> updatePlayerPosition x z
-        SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
-        ClientTickEnd -> playLoop -- useless to print it
-        ChatMessage message -> do
-            serverState <- asks (.serverState)
-            author <- (.gameProfile) <$> asks (.player)
-            broadcastRes <-
-                atomically $
-                    broadcastPacket
-                        serverState.players
-                        (SystemChat ("[" <> gameProfileName author <> "] " <> message) False)
-            case broadcastRes of
-                Right _ok -> playLoop
-                Left bad ->
-                    putStrLn ("Failed to encode chat broadcast: " <> show bad) *> playLoop
-        packet -> print packet *> playLoop
+    infinitely
+        (recvPacket >>= handlePacket)
+
+handlePacket :: (Monad m, MonadIO m, MonadError Text m, MonadState PlayState m, MonadReader PlayEnv m) => Incoming Play -> m ()
+handlePacket = \case
+    KeepAliveSB{keepAliveId} -> do
+        playEnv <- ask
+        matched <- atomically (ackKeepAlive playEnv.pendingKeepAlive keepAliveId)
+        unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
+    AcceptTeleportation{..} -> do
+        playState <- get
+        case playState.pendingTeleport of
+            Just expected ->
+                if teleportId == expected
+                    then do
+                        put playState{pendingTeleport = Nothing}
+                    else vacuous (kickClient "AcceptTeleportation state mismatch")
+            Nothing -> vacuous (kickClient "Unexpected AcceptTeleportation")
+    SetPlayerPosition{..} -> updatePlayerPosition x z
+    SetPlayerPositionAndRotation{..} -> updatePlayerPosition x z
+    ClientTickEnd -> pure () -- useless to print it
+    ChatMessage message -> do
+        serverState <- asks (.serverState)
+        author <- (.gameProfile) <$> asks (.player)
+        broadcastRes <-
+            atomically $
+                broadcastPacket
+                    serverState.players
+                    (SystemChat ("[" <> gameProfileName author <> "] " <> message) False)
+        case broadcastRes of
+            Right _ok -> pure ()
+            Left bad ->
+                putStrLn ("Failed to encode chat broadcast: " <> show bad)
+    packet -> print packet
   where
     updatePlayerPosition x z = do
         let chunkX = floor @_ @Int32 x `shiftR` 4
@@ -211,5 +213,3 @@ playLoop =
             for_ chunksToLoad $ \load ->
                 whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
                     sendPacket chunk
-
-        playLoop
