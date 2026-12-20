@@ -4,7 +4,9 @@ module Login where
 
 import Connection
 import Control.Monad.Error.Class
+import Data.ByteString qualified as BS
 import Data.UUID.V4 qualified as UUID
+import Data.UUID.V5 (generateNamed, namespaceOID)
 import Packet
 import Packet.Types
 import Server
@@ -12,9 +14,11 @@ import Server
 serveLogin :: (MonadIO m, MonadError Text m) => Connection Login -> m (GameProfile, Connection Configuration)
 serveLogin conn =
     recv conn >>= \case
-        LoginStart name uuid -> do
+        LoginStart name _uuid -> do
+            let newPlayerUUID = generateNamed namespaceOID (BS.unpack (boundedTextVal name))
+
             sessionId <- liftIO UUID.nextRandom
-            let gameProfile = GameProfile uuid name Nothing
+            let gameProfile = GameProfile newPlayerUUID name Nothing
             send conn (LoginSuccess gameProfile sessionId)
             recv conn >>= \case
                 LoginAcknowledged -> do
