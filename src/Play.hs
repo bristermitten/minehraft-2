@@ -13,24 +13,10 @@ import Data.Bits (Bits (..))
 import Data.Map.Strict qualified as Map
 import Packet (ConnState (Play), DisconnectPlayer (..), GameEvent (..), GameMode (..), Incoming (..), KeepAlive (..), Send (SendState), SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..), SystemChat (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
-import Packet.Types (GameProfile (..), VarInt (VarInt), boundedTextVal, counted, mkIdentifier)
+import Packet.Types (GameProfile (..), VarInt (VarInt), boundedTextVal, counted, gameProfileName, mkIdentifier)
 import Player
 import Server
 import World
-
-register :: GameProfile -> TVar (Map PlayerId Player) -> TBMQueue ByteString -> STM Player
-register gameProfile playerMap outbox = do
-    currentPlayers <- readTVar playerMap
-    let newPlayerId = maybe (PlayerId 0) (next . fst) (Map.lookupMax currentPlayers)
-          where
-            next (PlayerId n) = PlayerId (n + 1)
-    let player = Player newPlayerId outbox gameProfile
-    modifyTVar' playerMap (Map.insert newPlayerId player)
-    pure player
-
-unregister :: TVar (Map PlayerId Player) -> Player -> STM ()
-unregister players player =
-    modifyTVar' players (Map.delete player.playerId)
 
 servePlay :: (MonadIO m, MonadError Text m) => ServerState -> TBMQueue ByteString -> GameProfile -> Connection Play -> m ()
 servePlay serverState outbox profile conn = do
@@ -94,7 +80,7 @@ servePlay serverState outbox profile conn = do
                     ( register profile serverState.players outbox
                         <* broadcastPacket
                             serverState.players
-                            (SystemChat (decodeUtf8 $ boundedTextVal profile.username <> " joined the game!! wow how awesome") False)
+                            (SystemChat (gameProfileName profile <> " joined the game!! wow how awesome") False)
                     )
                 )
                 ( \player ->
@@ -102,7 +88,7 @@ servePlay serverState outbox profile conn = do
                         ( unregister serverState.players player
                             <* broadcastPacket
                                 serverState.players
-                                (SystemChat (decodeUtf8 $ boundedTextVal profile.username <> " left the MineHraft server :(") False)
+                                (SystemChat (gameProfileName profile <> " left the MineHraft server :(") False)
                         )
                 )
             $ \player -> do
@@ -195,12 +181,12 @@ playLoop =
         ClientTickEnd -> playLoop -- useless to print it
         ChatMessage message -> do
             serverState <- asks (.serverState)
-            author <- (.username) . (.gameProfile) <$> asks (.player)
+            author <- (.gameProfile) <$> asks (.player)
             broadcastRes <-
                 atomically $
                     broadcastPacket
                         serverState.players
-                        (SystemChat ("[" <> decodeUtf8 (boundedTextVal author) <> "] " <> message) False)
+                        (SystemChat ("[" <> gameProfileName author <> "] " <> message) False)
             case broadcastRes of
                 Right _ok -> playLoop
                 Left bad ->
@@ -227,14 +213,3 @@ playLoop =
                     sendPacket chunk
 
         playLoop
-
-
-broadcastPacket :: (Send p, SendState p ~ Play) => TVar (Map PlayerId Player) -> p -> STM (Either Text ())
-broadcastPacket playerMap contents = do
-    players <- readTVar playerMap
-    case encodePacket contents of
-        Right encoded -> do
-            for_ players $ \player ->
-                tryWriteTBMQueue player.packetSink encoded
-            pure (Right ())
-        Left e -> pure (Left e)
