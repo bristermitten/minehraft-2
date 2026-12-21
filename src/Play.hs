@@ -11,7 +11,7 @@ import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
 import Packet (
-    ConnState (Play),
+    Play,
     DisconnectPlayer (..),
     EntityFlag (..),
     EntityMetadata (..),

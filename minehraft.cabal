@@ -61,7 +61,27 @@ library
     Login
     Packet
     Packet.Chunk
+    Packet.Class
+    Packet.Handshake
+    Packet.Status
+    Packet.Login
+    Packet.Configuration
+    Packet.Play
+    Packet.Play.Chat
+    Packet.Play.Entity
+    Packet.Play.Metadata
+    Packet.Play.Movement
+    Packet.Play.Players
+    Packet.Play.Session
+    Packet.Play.World
     Packet.Types
+    Packet.Types.BitMask
+    Packet.Types.Entity
+    Packet.Types.Identifier
+    Packet.Types.PluginMessage
+    Packet.Types.Profile
+    Packet.Types.Spatial
+    Packet.Types.Wire
     Play
     Player
     Registry

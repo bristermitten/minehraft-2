@@ -24,7 +24,7 @@ import Witch (tryInto)
 import Prelude hiding (put)
 
 type role Connection nominal
-data Connection (s :: ConnState) = Connection
+data Connection s = Connection
     { pull :: IO ByteString
     -- ^ Read the next chunk, which might be empty, indicating a closed connection
     , push :: ByteString -> IO ()
