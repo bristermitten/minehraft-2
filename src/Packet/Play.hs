@@ -15,6 +15,7 @@ import Data.Binary
 import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString)
 import Packet.Class
 import Packet.Types
+import Packet.Types.Entity (getEntityIdAsVarInt)
 import Prelude hiding (get, put)
 
 -- | Type marker for the play phase
@@ -90,6 +91,7 @@ instance Receive Play where
         | PlayerInput [PlayerInputType]
         | ChatMessage Text
         | Punch
+        | Attack EntityId
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -111,6 +113,7 @@ instance Receive Play where
     getIncoming (VarInt 0x1F) = SetPlayerPositionAndRotation <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> getFloatbe <*> getFloatbe <*> fmap fromBitMask getWord8
     getIncoming (VarInt 0x21) = SetPlayerMovementFlags <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x1C) = KeepAliveSB <$> getInt64be
+    getIncoming (VarInt 0x1) = Attack <$> getEntityIdAsVarInt
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet

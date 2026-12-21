@@ -48,6 +48,11 @@ handlePacket = \case
                     (VarInt 5)
         atomically $ broadcastPacketWhen playEnv.serverState.players (/= player) packet
     ClientTickEnd -> pure () -- useless to print it
+    Attack target -> do
+        player <- asks (.player)
+        serverState <- asks (.serverState)
+        atomically $
+            announce serverState.players (show player.gameProfile.username <> " attacked " <> show target)
     PlayerInput inputs -> do
         playEnv <- ask
         let player = playEnv.player
