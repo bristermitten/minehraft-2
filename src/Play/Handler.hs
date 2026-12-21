@@ -1,0 +1,108 @@
+module Play.Handler (
+    handlePacket,
+) where
+
+import Control.Monad.Error.Class
+import Data.Bits (Bits (..))
+import Packet (Incoming (..), Play, PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), TeleportEntity (..), UnloadChunk (..))
+import Packet.Chunk (chunkData)
+import Packet.Types
+import Play.Env
+import Play.Join (announce)
+import Play.KeepAlive (ackKeepAlive)
+import Player
+import Player.State (applyInput)
+import Player.Sync (modifyAndSync)
+import Server
+import World
+
+handlePacket :: (Monad m, MonadIO m, MonadError Text m, MonadState PlayState m, MonadReader PlayEnv m) => Incoming Play -> m ()
+handlePacket = \case
+    KeepAliveSB{keepAliveId} -> do
+        playEnv <- ask
+        matched <- atomically (ackKeepAlive playEnv.pendingKeepAlive keepAliveId)
+        unless matched $ throwError ("unexpected keep-alive id: " <> show keepAliveId)
+    AcceptTeleportation{..} -> do
+        playState <- get
+        case playState.pendingTeleport of
+            Just expected ->
+                if teleportId == expected
+                    then do
+                        put playState{pendingTeleport = Nothing}
+                    else vacuous (kickClient "AcceptTeleportation state mismatch")
+            Nothing -> vacuous (kickClient "Unexpected AcceptTeleportation")
+    SetPlayerPosition{..} -> updatePlayerPosition x feetY z *> broadcastNewMovement (OnGround `elem` flags)
+    SetPlayerRotation{..} -> updatePlayerRotation yaw pitch *> broadcastNewMovement (OnGround `elem` rotationFlags)
+    SetPlayerPositionAndRotation{..} ->
+        updatePlayerPosition x feetY z
+            *> updatePlayerRotation yaw pitch
+            *> broadcastNewMovement (OnGround `elem` rotationFlags)
+    ClientTickEnd -> pure () -- useless to print it
+    PlayerInput inputs -> do
+        playEnv <- ask
+        let player = playEnv.player
+        atomically (modifyAndSync playEnv.serverState.players player (applyInput inputs))
+    ChatMessage message -> do
+        serverState <- asks (.serverState)
+        author <- (.gameProfile) <$> asks (.player)
+        atomically $
+            announce
+                serverState.players
+                ("[" <> gameProfileName author <> "] " <> message)
+    packet -> print packet
+  where
+    broadcastNewMovement onGround = do
+        playEnv <- ask
+        let players = playEnv.serverState.players
+        atomically $ broadcastMovement players playEnv.player onGround
+
+    updatePlayerRotation yaw pitch = do
+        playEnv <- ask
+        atomically $ do
+            writeTVar playEnv.player.yaw yaw
+            writeTVar playEnv.player.pitch pitch
+            writeTVar playEnv.player.headYaw yaw
+
+    updatePlayerPosition x feetY z = do
+        let chunkX = floor @_ @Int32 x `shiftR` 4
+        let chunkZ = floor @_ @Int32 z `shiftR` 4
+
+        playState <- get
+        playEnv <- ask
+        let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
+
+        atomically $ writeTVar playEnv.player.position (PlayerPosition x feetY z)
+
+        when (newState.currentChunk /= playState.currentChunk) $ do
+            sendPacket (SetCenterChunk newState.currentChunk)
+            let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
+
+            for_ chunksToUnload $ \unload ->
+                sendPacket (UnloadChunk unload)
+
+            for_ chunksToLoad $ \load ->
+                whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
+                    sendPacket chunk
+
+broadcastMovement :: TVar (Map PlayerId Player) -> Player -> Bool -> STM ()
+broadcastMovement players movingPlayer onGround = do
+    pos <- readTVar movingPlayer.position
+    yaw <- readTVar movingPlayer.yaw
+    headYaw <- readTVar movingPlayer.headYaw
+    pitch <- readTVar movingPlayer.pitch
+
+    let teleport =
+            TeleportEntity
+                (playerIdToEntityId movingPlayer.playerId)
+                (Linear pos.x pos.y pos.z)
+                yaw
+                pitch
+                onGround
+
+    let rotatePacket =
+            SetHeadRotation
+                (playerIdToEntityId movingPlayer.playerId)
+                (toAngle headYaw)
+
+    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) teleport
+    broadcastPacketWhen players (\player -> player.playerId /= movingPlayer.playerId) rotatePacket
