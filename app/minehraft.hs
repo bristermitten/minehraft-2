@@ -7,7 +7,6 @@ import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
 import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
-import Data.Map qualified as Map
 import Login (serveConfiguration, serveLogin)
 import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
@@ -34,15 +33,15 @@ main = do
             Left err -> die $ "Could not load built-in registries: " <> show err
             Right ok -> pure ok
 
-    (tagsMap, tags) <-
+    tags <-
         runExceptT (loadTags "./vanilla-server/vanilla/data" builtIn registries) >>= \case
             Left err -> die $ "Could not load tags: " <> toString err
-            Right ok -> maybe (die "too many tags") (\t -> pure (ok, t)) (createUpdateTags ok)
+            Right ok -> maybe (die "too many tags") pure (createUpdateTags ok)
 
     playerEntityId <- maybe (die "No player id") pure (findEntityType "minecraft:player" builtIn)
 
     plains <- maybe (die "no plains biome") pure (findBiome "plains" registries)
-    status <- maybe (die "server status too long") pure (statusResponse status)
+    statusResponseToSend <- maybe (die "server status too long") pure (statusResponse status)
     listener <- socket AF_INET Stream defaultProtocol
 
     playerMap <- newTVarIO mempty
@@ -55,12 +54,12 @@ main = do
     listen listener 16
     vacuous $ infinitely $ do
         (client, _) <- accept listener
-        forkFinally (serve status initialServerState client) $ \result -> do
+        forkFinally (serve statusResponseToSend initialServerState client) $ \result -> do
             whenLeft_ result print
             close client
 
 serve :: StatusResponse -> ServerState -> Socket -> IO ()
-serve status serverState client = do
+serve statusResponseToSend serverState client = do
     outbox <- newTBMQueueIO 256
     conn <- newConnection (Socket.recv client 4096) (atomically . writeTBMQueue outbox)
 
@@ -68,7 +67,7 @@ serve status serverState client = do
             result <-
                 runExceptT $
                     handshake conn >>= \case
-                        (SwitchToStatus _ statusConn) -> serveStatus status statusConn
+                        (SwitchToStatus _ statusConn) -> serveStatus statusResponseToSend statusConn
                         (SwitchToLogin _ loginConn) -> do
                             (profile, configConn) <- serveLogin loginConn
                             playConn <- serveConfiguration serverState configConn
