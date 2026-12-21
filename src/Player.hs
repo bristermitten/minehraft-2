@@ -5,6 +5,7 @@ import Control.Concurrent.STM.TBMQueue (TBMQueue, closeTBMQueue, tryWriteTBMQueu
 import Data.Map.Strict qualified as Map
 import Packet
 import Packet.Types (EntityId, GameProfile)
+import Player.State (PlayerState (..))
 
 newtype PlayerId = PlayerId EntityId deriving (Show, Eq, Ord)
 
@@ -19,7 +20,7 @@ data Player = Player
     , yaw :: TVar Float
     , headYaw :: TVar Float
     , pitch :: TVar Float
-    , isSneaking :: TVar Bool
+    , state :: TVar PlayerState
     }
 
 data PlayerPosition = PlayerPosition
@@ -35,8 +36,8 @@ register gameProfile playerMap newPlayerId outbox = do
     yaw <- newTVar 0
     headYaw <- newTVar 0
     pitch <- newTVar 0
-    sneaking <- newTVar False
-    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch sneaking
+    state <- newTVar (PlayerState{inputFlags = []})
+    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch state
     modifyTVar' playerMap (Map.insert (PlayerId newPlayerId) player)
     pure player
 

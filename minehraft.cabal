@@ -39,6 +39,7 @@ common shared
     NoFieldSelectors
     OverloadedRecordDot
     OverloadedStrings
+    RecordWildCards
     TypeFamilies
 
   ghc-options:        -Wunused-top-binds -Wall
@@ -62,10 +63,9 @@ library
     Packet
     Packet.Chunk
     Packet.Class
-    Packet.Handshake
-    Packet.Status
-    Packet.Login
     Packet.Configuration
+    Packet.Handshake
+    Packet.Login
     Packet.Play
     Packet.Play.Chat
     Packet.Play.Entity
@@ -74,6 +74,7 @@ library
     Packet.Play.Players
     Packet.Play.Session
     Packet.Play.World
+    Packet.Status
     Packet.Types
     Packet.Types.BitMask
     Packet.Types.Entity
@@ -84,6 +85,8 @@ library
     Packet.Types.Wire
     Play
     Player
+    Player.State
+    Player.Sync
     Registry
     Server
     Status

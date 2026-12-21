@@ -11,26 +11,19 @@ import Control.Exception (bracket)
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
 import Packet (
-    Play,
     DisconnectPlayer (..),
-    EntityFlag (..),
-    EntityMetadata (..),
     GameEvent (..),
     GameMode (..),
     Incoming (..),
     KeepAlive (..),
-    MetaEntry (..),
-    MetaKey (..),
+    Play,
     PlayerInfoRemove (PlayerInfoRemove),
     PlayerInfoUpdate (..),
-    PlayerInputType (InputSneak),
-    Pose (..),
     PositionPath (..),
     RemoveEntities (RemoveEntities),
     Send (SendState),
     SendLogin (..),
     SetCenterChunk (..),
-    SetEntityMetadata (..),
     SetHeadRotation (SetHeadRotation),
     SetMovementFlag (OnGround),
     SpawnEntity (..),
@@ -42,6 +35,8 @@ import Packet (
 import Packet.Chunk (chunkData)
 import Packet.Types
 import Player
+import Player.State (applyInput)
+import Player.Sync (modifyAndSync, showAppearance)
 import Server
 import World
 
@@ -157,7 +152,12 @@ onJoin profile serverState entityId packetQueue = do
 showPlayers :: Int32 -> [Player] -> Player -> STM ()
 showPlayers entityType subjects viewer = do
     queuePacket viewer (playerInfo subjects)
-    for_ subjects (spawnPlayerPacket entityType >=> queuePacket viewer)
+    traverse_ (showPlayer entityType viewer) subjects
+
+showPlayer :: Int32 -> Player -> Player -> STM ()
+showPlayer entityType viewer subject = do
+    spawnPlayerPacket entityType subject >>= queuePacket viewer
+    showAppearance viewer subject
 
 -- | Send a keep-alive every 10 seconds, giving up if the last one went unanswered
 ticker ::
@@ -249,25 +249,7 @@ handlePacket = \case
     PlayerInput inputs -> do
         playEnv <- ask
         let player = playEnv.player
-
-        let isSneaking = InputSneak `elem` inputs
-
-        atomically $ do
-            let updateSneakingPacket =
-                    SetEntityMetadata
-                        (playerIdToEntityId player.playerId)
-                        ( EntityMetadata
-                            [ SharedFlags := [PressingSneakKey | isSneaking]
-                            , PoseKey := if isSneaking then Sneaking else Standing
-                            ]
-                        )
-
-            wasSneakingBefore <- swapTVar player.isSneaking isSneaking
-            when (wasSneakingBefore /= isSneaking) $
-                broadcastPacketWhen
-                    playEnv.serverState.players
-                    (\p -> p.playerId /= player.playerId)
-                    updateSneakingPacket
+        atomically (modifyAndSync playEnv.serverState.players player (applyInput inputs))
     ChatMessage message -> do
         serverState <- asks (.serverState)
         author <- (.gameProfile) <$> asks (.player)

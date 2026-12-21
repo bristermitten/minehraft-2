@@ -9,13 +9,13 @@ module Packet.Status (
     PongResponse (..),
 ) where
 
+import Data.Aeson
+import Data.Binary (put)
+import Data.Binary.Get (getInt64be)
+import Data.Binary.Put (putInt64be)
 import Packet.Class
 import Packet.Types
-import Data.Aeson
-import Data.Binary.Put (putInt64be)
-import Data.Binary.Get (getInt64be)
 import Prelude hiding (put)
-import Data.Binary (put)
 
 data Status
 

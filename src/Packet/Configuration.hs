@@ -16,9 +16,9 @@ import Data.Binary.Get (getRemainingLazyByteString)
 import Data.Map.Strict qualified as Map
 import Packet.Class
 import Packet.Types
+import Registry
 import Tags
 import Prelude hiding (get, put)
-import Registry
 
 data Configuration
 

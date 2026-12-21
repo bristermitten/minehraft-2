@@ -38,7 +38,7 @@ data EntityFlag
     | Invisible
     | Glowing
     | ElytraFlying
-    deriving (Bounded, Enum)
+    deriving (Bounded, Enum, Eq)
 
 instance BitMask EntityFlag where
     maskId = \case
@@ -97,6 +97,7 @@ data Pose
     | Sliding
     | Shooting
     | Inhaling
+    deriving (Eq)
 
 putPose :: Pose -> Put
 putPose = put . VarInt . poseVal

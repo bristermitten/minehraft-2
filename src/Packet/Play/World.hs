@@ -6,12 +6,12 @@ module Packet.Play.World (
 ) where
 
 import Data.Binary
+import Data.Binary.Put (putInt32be)
 import Packet.Class
 import Packet.Play (Play)
 import Packet.Types
 import World
 import Prelude hiding (get, put)
-import Data.Binary.Put (putInt32be)
 
 newtype SetCenterChunk = SetCenterChunk ChunkPos
 
