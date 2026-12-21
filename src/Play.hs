@@ -252,22 +252,22 @@ handlePacket = \case
 
         let isSneaking = InputSneak `elem` inputs
 
-        atomically $ writeTVar player.isSneaking isSneaking
+        atomically $ do
+            let updateSneakingPacket =
+                    SetEntityMetadata
+                        (playerIdToEntityId player.playerId)
+                        ( EntityMetadata
+                            [ SharedFlags := [PressingSneakKey | isSneaking]
+                            , PoseKey := if isSneaking then Sneaking else Standing
+                            ]
+                        )
 
-        let updateSneakingPacket =
-                SetEntityMetadata
-                    (playerIdToEntityId player.playerId)
-                    ( EntityMetadata
-                        [ SharedFlags := [PressingSneakKey | isSneaking]
-                        , PoseKey := if isSneaking then Sneaking else Standing
-                        ]
-                    )
-
-        atomically $
-            broadcastPacketWhen
-                playEnv.serverState.players
-                (\p -> p.playerId /= player.playerId)
-                updateSneakingPacket
+            wasSneakingBefore <- swapTVar player.isSneaking isSneaking
+            when (wasSneakingBefore /= isSneaking) $
+                broadcastPacketWhen
+                    playEnv.serverState.players
+                    (\p -> p.playerId /= player.playerId)
+                    updateSneakingPacket
     ChatMessage message -> do
         serverState <- asks (.serverState)
         author <- (.gameProfile) <$> asks (.player)
