@@ -89,6 +89,7 @@ instance Receive Play where
         | KeepAliveSB {keepAliveId :: Int64}
         | PlayerInput [PlayerInputType]
         | ChatMessage Text
+        | Punch
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -102,6 +103,7 @@ instance Receive Play where
         pure $ AcceptTeleportation{..}
     getIncoming (VarInt 0xD) = pure ClientTickEnd
     getIncoming (VarInt 0x2C) = pure PlayerLoaded
+    getIncoming (VarInt 0x2E) = pure Punch
     getIncoming (VarInt 0x1E) = SetPlayerPosition <$> getDoublebe <*> getDoublebe <*> getDoublebe <*> fmap fromBitMask getWord8
     getIncoming (VarInt 0x2B) = PlayerInput <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x16) = PlayPluginMessageSB <$> getPluginMessage

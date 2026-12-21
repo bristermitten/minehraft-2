@@ -23,6 +23,9 @@ data Player = Player
     , state :: TVar PlayerState
     }
 
+instance Eq Player where
+    (==) = (==) `on` (.playerId)
+
 data PlayerPosition = PlayerPosition
     { x :: Double
     , y :: Double

@@ -4,7 +4,7 @@ module Play.Handler (
 
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
-import Packet (Incoming (..), Play, PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), TeleportEntity (..), UnloadChunk (..))
+import Packet (Hand (..), Incoming (..), Play, PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SwingAnimation (SwingAnimation), SwingAnimationType (Whack), TeleportEntity (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
 import Packet.Types
 import Play.Env
@@ -37,6 +37,16 @@ handlePacket = \case
         updatePlayerPosition x feetY z
             *> updatePlayerRotation yaw pitch
             *> broadcastNewMovement (OnGround `elem` rotationFlags)
+    Punch -> do
+        playEnv <- ask
+        let player = playEnv.player
+        let packet =
+                SwingAnimation
+                    (playerIdToEntityId player.playerId)
+                    MainHand
+                    Whack
+                    (VarInt 5)
+        atomically $ broadcastPacketWhen playEnv.serverState.players (/= player) packet
     ClientTickEnd -> pure () -- useless to print it
     PlayerInput inputs -> do
         playEnv <- ask

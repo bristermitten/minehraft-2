@@ -6,6 +6,9 @@ module Packet.Play.Movement (
     TeleportEntity (..),
     PositionPath (..),
     SetHeadRotation (..),
+    SwingAnimation (..),
+    Hand (..),
+    SwingAnimationType (..),
 ) where
 
 import Data.Binary
@@ -111,3 +114,33 @@ instance Send SetHeadRotation where
         put (VarInt 0x55)
         putEntityIdAsVarInt entityId
         putAngle headYaw
+
+data SwingAnimation = SwingAnimation
+    { entityId :: EntityId
+    , hand :: Hand
+    , animationType :: SwingAnimationType
+    , duration :: VarInt
+    }
+
+data Hand = MainHand | OffHand
+
+handVal :: Hand -> VarInt
+handVal MainHand = VarInt 0
+handVal OffHand = VarInt 1
+
+data SwingAnimationType = None | Whack | Stab
+
+animationTypeVal :: SwingAnimationType -> VarInt
+animationTypeVal None = VarInt 0
+animationTypeVal Whack = VarInt 1
+animationTypeVal Stab = VarInt 2
+
+instance Send SwingAnimation where
+    type SendState SwingAnimation = Play
+
+    putPacket SwingAnimation{..} = do
+        put (VarInt 0x7B)
+        putEntityIdAsVarInt entityId
+        put (handVal hand)
+        put (animationTypeVal animationType)
+        put duration
