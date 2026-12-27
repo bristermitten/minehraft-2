@@ -26,6 +26,6 @@ getFrame ::
     (VarInt -> Get a) ->
     Get a
 getFrame body = do
-    len <- getVarInt
+    len <- getVarIntAsInt
     when (len < 1 || len > 0x1fffff) $ fail "bad frame length"
     isolate len (Data.Binary.get @VarInt >>= body)

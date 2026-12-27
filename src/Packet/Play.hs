@@ -12,7 +12,7 @@ module Packet.Play (
 ) where
 
 import Data.Binary
-import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString)
+import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be)
 import Packet.Class
 import Packet.Types
 import Packet.Types.Entity (getEntityIdAsVarInt)
@@ -70,6 +70,62 @@ instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
     maskId PushingAgainstWall = 0x2
 
+data PlayerCommandAction
+    = StopSleeping
+    | StartSprinting
+    | StopSprinting
+    | StartRidingJump
+    | StopRidingJump
+    | OpenInventory
+    | StartFallFlying
+    deriving (Show)
+
+getAction :: Get PlayerCommandAction
+getAction =
+    get @VarInt >>= \case
+        VarInt 0 -> pure StopSleeping
+        VarInt 1 -> pure StartSprinting
+        VarInt 2 -> pure StopSprinting
+        VarInt 3 -> pure StartRidingJump
+        VarInt 4 -> pure StopRidingJump
+        VarInt 5 -> pure OpenInventory
+        VarInt 6 -> pure StartFallFlying
+        other -> fail $ "Unknown PlayerCommandAction " <> show other
+
+data ItemStack = ItemStack
+    { count :: Int
+    , item :: Item
+    }
+    deriving (Show)
+
+data Item = Item
+    {id :: VarInt, itemData :: ItemData}
+    deriving (Show)
+
+data ItemData
+    = EmptyItemData
+    | OtherItemData ByteString
+    deriving (Show)
+
+getItemData :: Get ItemData
+getItemData = do
+    positiveCount <- get @VarInt
+    negativeCount <- get @VarInt
+
+    if positiveCount == VarInt 0 && negativeCount == VarInt 0
+        then
+            pure EmptyItemData
+        else do
+            OtherItemData . toStrict <$> getRemainingLazyByteString
+
+getItemStack :: Get ItemStack
+getItemStack = do
+    count <- getVarIntAsInt
+    id <- get @VarInt
+    itemData <- getItemData
+    let item = Item id itemData
+    pure (ItemStack{..})
+
 instance Receive Play where
     data Incoming Play
         = AcceptTeleportation
@@ -92,6 +148,10 @@ instance Receive Play where
         | ChatMessage Text
         | Punch
         | Attack EntityId
+        | PlayerCommand {id :: EntityId, action :: PlayerCommandAction, actionData :: VarInt}
+        | ContainerClose VarInt
+        | SetCreativeModeSlot Word16 ItemStack
+        | SetCarriedItem Word16
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -114,6 +174,10 @@ instance Receive Play where
     getIncoming (VarInt 0x21) = SetPlayerMovementFlags <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x1C) = KeepAliveSB <$> getInt64be
     getIncoming (VarInt 0x1) = Attack <$> getEntityIdAsVarInt
+    getIncoming (VarInt 0x2A) = PlayerCommand <$> getEntityIdAsVarInt <*> getAction <*> get @VarInt
+    getIncoming (VarInt 0x13) = ContainerClose <$> get @VarInt
+    getIncoming (VarInt 57) = SetCreativeModeSlot <$> getWord16be <*> getItemStack
+    getIncoming (VarInt 54) = SetCarriedItem <$> getWord16be
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet

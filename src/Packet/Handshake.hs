@@ -35,7 +35,7 @@ instance Receive Handshaking where
 
 getNextState :: Get NextState
 getNextState =
-    getVarInt >>= \case
+    getVarIntAsInt >>= \case
         1 -> pure WantsStatus
         2 -> pure WantsLogin
         3 -> pure WantsTransfer

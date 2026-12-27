@@ -1,6 +1,6 @@
 module Packet.Types.Wire (
     VarInt (..),
-    getVarInt,
+    getVarIntAsInt,
     getString,
     McString,
     mcString,
@@ -52,15 +52,15 @@ instance Binary VarInt where
 low7 :: Int32 -> Word8
 low7 n = foldl' setBit zeroBits (filter (testBit n) [0 .. 6])
 
-getVarInt :: Get Int
-getVarInt = do
-    VarInt n <- get
+getVarIntAsInt :: Get Int
+getVarIntAsInt = do
+    VarInt n <- get @VarInt
     either (fail . show) pure (tryInto @Int n)
 
 -- | A VarInt byte length followed by UTF-8.
 getString :: Int -> Get Text
 getString maxChars = do
-    len <- getVarInt
+    len <- getVarIntAsInt
     when (len < 0 || len > maxChars * 3) $ fail ("bad string length, expected " <> show maxChars <> ", but was " <> show len)
     getByteString len >>= either (fail . show) pure . decodeUtf8Strict
 

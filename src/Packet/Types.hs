@@ -1,6 +1,6 @@
 module Packet.Types (
     VarInt (..),
-    getVarInt,
+    getVarIntAsInt,
     getString,
     McString,
     mcString,

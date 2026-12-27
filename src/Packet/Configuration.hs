@@ -62,7 +62,7 @@ knownPack namespace packId version =
 
 getKnownPacks :: Get [KnownPack]
 getKnownPacks = do
-    count <- getVarInt
+    count <- getVarIntAsInt
     when (count < 0 || count > 64) $ fail "bad known pack count"
     replicateM count (KnownPack <$> field <*> field <*> field)
   where
