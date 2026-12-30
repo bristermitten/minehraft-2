@@ -27,7 +27,7 @@ fromBitMask word =
 >>> lowBits Word8 (-1)
 255
 -}
-lowBits :: forall a -> (FiniteBits a) => Int64 -> a
+lowBits :: forall a -> (FiniteBits a, Bits i) => i -> a
 lowBits a val =
     let bitSizeOfA = finiteBitSize @a emptyTarget
         emptyTarget = zeroBits @a

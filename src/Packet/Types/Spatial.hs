@@ -85,7 +85,7 @@ putLpVec3 (LpVec3 x y z) = do
 newtype Angle = Angle Word8
 
 toAngle :: Float -> Angle
-toAngle degrees = Angle (lowBits Word8 (floor (degrees * 256 / 360)))
+toAngle degrees = Angle (lowBits @Int32 Word8 (floor (degrees * 256 / 360)))
 
 putAngle :: Angle -> Put
 putAngle (Angle turns) = putWord8 turns
