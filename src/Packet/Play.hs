@@ -220,7 +220,7 @@ instance Receive Play where
             <*> get @Bool
             <*> get @Bool
             <*> get @VarInt
-    getIncoming (VarInt 0x67) = 
+    getIncoming (VarInt 0x43) = 
         UseItem <$> getHand <*> get @VarInt <*> getFloatbe <*> getFloatbe 
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
