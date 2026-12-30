@@ -3,10 +3,13 @@
 module Packet.Play.World (
     SetCenterChunk (..),
     UnloadChunk (..),
+    AcknowledgeBlockChange (..),
+    BlockUpdate (..),
 ) where
 
 import Data.Binary
 import Data.Binary.Put (putInt32be)
+import Optics (view)
 import Packet.Class
 import Packet.Play (Play)
 import Packet.Types
@@ -32,3 +35,25 @@ instance Send UnloadChunk where
         put (VarInt 0x26)
         putInt32be z
         putInt32be x
+
+newtype AcknowledgeBlockChange = AcknowledgeBlockChange VarInt
+
+instance Send AcknowledgeBlockChange where
+    type SendState AcknowledgeBlockChange = Play
+
+    putPacket (AcknowledgeBlockChange seqId) = do
+        put (VarInt 0x04)
+        put seqId
+
+data BlockUpdate = BlockUpdate
+    { location :: Position
+    , blockState :: BlockStateId
+    }
+
+instance Send BlockUpdate where
+    type SendState BlockUpdate = Play
+
+    putPacket BlockUpdate{..} = do
+        put (VarInt 0x08)
+        put location
+        put (view blockStateIdVarInt blockState)

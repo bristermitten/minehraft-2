@@ -2,6 +2,7 @@
 
 module Main (main) where
 
+import Blocks
 import Connection
 import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
@@ -39,6 +40,11 @@ main = do
             Left err -> die $ "Could not load tags: " <> toString err
             Right ok -> maybe (die "too many tags") pure (createUpdateTags ok)
 
+    itemBlocks <-
+        runExceptT (loadItemBlockStates "./vanilla-server/generated/reports/blocks.json" builtIn) >>= \case
+            Left err -> die $ "Could not load blocks: " <> toString err
+            Right ok -> pure ok
+
     playerEntityId <- maybe (die "No player id") pure (findEntityType "minecraft:player" builtIn)
 
     plains <- maybe (die "no plains biome") pure (findBiome "plains" registries)
@@ -47,7 +53,15 @@ main = do
 
     playerRegistry <- newPlayerRegistry
     firstEntityId <- newTVarIO (EntityId 1)
-    let initialServerState = ServerState playerRegistry registryData tags plains playerEntityId firstEntityId
+    let initialServerState =
+            ServerState
+                playerRegistry
+                registryData
+                tags
+                itemBlocks
+                plains
+                playerEntityId
+                firstEntityId
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))

@@ -4,8 +4,10 @@ module Play.Handler (
 
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
+import Data.Map qualified as Map
 import Inventory
-import Packet (Hand (..), Incoming (..), Play, PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SwingAnimation (SwingAnimation), SwingAnimationType (Whack), TeleportEntity (..), UnloadChunk (..))
+import Item
+import Packet (AcknowledgeBlockChange (..), BlockUpdate (..), Hand (..), Incoming (..), Play, PlayerActionStatus (..), PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SwingAnimation (SwingAnimation), SwingAnimationType (SwingWhack), TeleportEntity (..), UnloadChunk (..), blockFaceOffsetPosition)
 import Packet.Chunk (chunkData)
 import Packet.Types
 import Play.Env
@@ -45,7 +47,7 @@ handlePacket = \case
                 SwingAnimation
                     (playerIdToEntityId player.playerId)
                     MainHand
-                    Whack
+                    SwingWhack
                     (VarInt 5)
         atomically $ broadcastPacketWhen playEnv.serverState.players (/= player) packet
     ClientTickEnd -> pure () -- useless to print it
@@ -86,6 +88,25 @@ handlePacket = \case
                         playEnv.serverState.players
                         playEnv.player
                         (\s -> s{inventory = selectHotbar hotbarSlot s.inventory})
+    UseItemOn{hand, location, face, sequence = seqId} -> do
+        playEnv <- ask
+        let targetPos = blockFaceOffsetPosition face location
+        atomically $ do
+            pState <- readTVar playEnv.player.state
+            let usedItem = case hand of
+                    MainHand -> heldItem pState.inventory
+                    OffHand -> Map.lookup Offhand pState.inventory.slots
+
+            case usedItem >>= (\stack -> Map.lookup stack.itemId playEnv.serverState.itemBlocks) of
+                Just blockState -> broadcastPacket playEnv.serverState.players (BlockUpdate targetPos blockState)
+                Nothing -> pure () -- it might not be a placeable item e.g. a weapon
+            queuePacket playEnv.player (AcknowledgeBlockChange seqId)
+    PlayerAction{actionStatus, location, actionSequence} -> do
+        playEnv <- ask
+        atomically $ do
+            when (actionStatus == StartDigging) $
+                broadcastPacket playEnv.serverState.players (BlockUpdate location air)
+            queuePacket playEnv.player (AcknowledgeBlockChange actionSequence)
     packet -> print packet
   where
     broadcastNewMovement onGround = do

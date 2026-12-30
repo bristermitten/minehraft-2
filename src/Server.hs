@@ -1,5 +1,6 @@
 module Server where
 
+import Item
 import Packet
 import Packet.Types (EntityId (..))
 import Player
@@ -10,6 +11,7 @@ data ServerState = ServerState
     -- ^ the current online players
     , registries :: [RegistryData]
     , tags :: UpdateTags
+    , itemBlocks :: Map ItemId BlockStateId
     , plainsBiome :: BiomeId
     , playerEntity :: Int32
     , nextEntityId :: TVar EntityId

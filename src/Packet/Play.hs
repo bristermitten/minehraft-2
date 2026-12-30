@@ -9,6 +9,8 @@ module Packet.Play (
     DeathLocation (..),
     PlayerInputType (..),
     SetMovementFlag (..),
+    PlayerActionStatus(..),
+    blockFaceOffsetPosition,
 ) where
 
 import Data.Binary
@@ -102,7 +104,15 @@ data BlockFace
     | South
     | West
     | East
-    deriving (Show)
+    deriving stock (Show)
+
+blockFaceOffsetPosition :: BlockFace -> Position -> Position
+blockFaceOffsetPosition Bottom pos = pos{Packet.Types.y = pos.y - 1}
+blockFaceOffsetPosition Top pos = pos{Packet.Types.y = pos.y + 1}
+blockFaceOffsetPosition North pos = pos{Packet.Types.z = pos.z - 1}
+blockFaceOffsetPosition South pos = pos{Packet.Types.z = pos.z + 1}
+blockFaceOffsetPosition West pos = pos{Packet.Types.x = pos.x - 1}
+blockFaceOffsetPosition East pos = pos{Packet.Types.x = pos.x + 1}
 
 getBlockFace :: Get BlockFace
 getBlockFace =
@@ -114,6 +124,42 @@ getBlockFace =
         VarInt 4 -> pure West
         VarInt 5 -> pure East
         other -> fail $ "Unknown BlockFace " <> show other
+
+data PlayerActionStatus
+    = StartDigging
+    | CancelDigging
+    | FinishDigging
+    | DropItemStack
+    | DropSingleItem
+    | ReleaseUseItem
+    | SwapItemWithOffhand
+    | Stab
+    deriving stock (Eq, Show)
+
+getPlayerActionStatus :: Get PlayerActionStatus
+getPlayerActionStatus =
+    get @VarInt >>= \case
+        VarInt 0 -> pure StartDigging
+        VarInt 1 -> pure CancelDigging
+        VarInt 2 -> pure FinishDigging
+        VarInt 3 -> pure DropItemStack
+        VarInt 4 -> pure DropSingleItem
+        VarInt 5 -> pure ReleaseUseItem
+        VarInt 6 -> pure SwapItemWithOffhand
+        VarInt 7 -> pure Stab
+        other -> fail $ "Unknown PlayerActionStatus " <> show other
+
+-- Player Action sends BlockFace as a byte8 rather than VarInt
+getBlockFaceAsByte :: Get BlockFace
+getBlockFaceAsByte =
+    getWord8 >>= \case
+        0 -> pure Bottom
+        1 -> pure Top
+        2 -> pure North
+        3 -> pure South
+        4 -> pure West
+        5 -> pure East
+        other -> fail $ "Unknown BlockFace byte " <> show other
 
 instance Receive Play where
     data Incoming Play
@@ -153,6 +199,12 @@ instance Receive Play where
             , sequence :: VarInt
             }
         | UseItem {hand :: Hand, sequence :: VarInt, yaw :: Float, pitch :: Float}
+        | PlayerAction
+            { actionStatus :: PlayerActionStatus
+            , location :: Position
+            , face :: BlockFace
+            , actionSequence :: VarInt
+            }
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -196,4 +248,10 @@ instance Receive Play where
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet
         pure (ChatMessage contents)
+    getIncoming (VarInt 0x29) =
+        PlayerAction
+            <$> getPlayerActionStatus
+            <*> get @Position
+            <*> getBlockFaceAsByte
+            <*> get @VarInt
     getIncoming packetId = UnknownPacketPlay packetId . toStrict <$> getRemainingLazyByteString

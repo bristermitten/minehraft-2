@@ -123,12 +123,15 @@ data SwingAnimation = SwingAnimation
     , duration :: VarInt
     }
 
-data SwingAnimationType = None | Whack | Stab
+data SwingAnimationType
+    = SwingNone
+    | SwingWhack
+    | SwingStab
 
 animationTypeVal :: SwingAnimationType -> VarInt
-animationTypeVal None = VarInt 0
-animationTypeVal Whack = VarInt 1
-animationTypeVal Stab = VarInt 2
+animationTypeVal SwingNone = VarInt 0
+animationTypeVal SwingWhack = VarInt 1
+animationTypeVal SwingStab = VarInt 2
 
 instance Send SwingAnimation where
     type SendState SwingAnimation = Play

@@ -1,8 +1,13 @@
 module World where
 
 import Data.Set qualified as Set
+import Optics
+import Packet.Types
 
 newtype BlockStateId = BlockStateId Int32 deriving stock (Eq)
+
+blockStateIdVarInt :: Iso' BlockStateId VarInt
+blockStateIdVarInt = iso (\(BlockStateId x) -> VarInt x) (\(VarInt x) -> BlockStateId x)
 
 newtype BiomeId = BiomeId Int32
 
