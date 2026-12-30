@@ -4,6 +4,7 @@ module Main (main) where
 
 import Blocks
 import Colog
+import World.Storage
 import Connection
 import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
@@ -26,6 +27,7 @@ import World
 
 main :: IO ()
 main = withLogger Debug $ \logger -> do
+    let chunksDir = "./world/chunks"
     registries <-
         runExceptT (loadRegistries "./vanilla-server/vanilla/data") >>= \case
             Left err -> die $ "Could not load registries: " <> show err
@@ -56,7 +58,7 @@ main = withLogger Debug $ \logger -> do
     playerRegistry <- newPlayerRegistry
     firstEntityId <- newTVarIO (EntityId 1)
 
-    world <- atomically (emptyWorld plains)
+    world <- loadWorld chunksDir plains logger
 
     let initialServerState =
             ServerState
@@ -71,13 +73,14 @@ main = withLogger Debug $ \logger -> do
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
-    logIO logger Info "Listening on 127.0.0.1:25565"
-    listen listener 16
-    vacuous $ infinitely $ do
-        (client, _) <- accept listener
-        forkFinally (serve statusResponseToSend initialServerState client) $ \result -> do
-            whenLeft_ result (logIO logger Error . show)
-            close client
+    withWorldAutosave chunksDir 30 logger world $ do
+        logIO logger Info "Listening on 127.0.0.1:25565"
+        listen listener 16
+        vacuous $ infinitely $ do
+            (client, _) <- accept listener
+            forkFinally (serve statusResponseToSend initialServerState client) $ \result -> do
+                whenLeft_ result (logIO logger Error . show)
+                close client
 
 serve :: StatusResponse -> ServerState -> Socket -> IO ()
 serve statusResponseToSend serverState client = do

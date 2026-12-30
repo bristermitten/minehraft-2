@@ -3,3 +3,4 @@ dist-newstyle/
 /vanilla-server/*
 !/vanilla-server/clone.sh
 haddocks/
+world/**

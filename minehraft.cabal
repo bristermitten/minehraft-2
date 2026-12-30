@@ -112,3 +112,4 @@ library
     Tags
     World
     World.Sync
+    World.Storage

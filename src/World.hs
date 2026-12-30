@@ -13,8 +13,13 @@ module World (
     getChunk,
     emptyWorld,
     setBlockInMemoryOnly,
+    worldFromChunks,
+    takeDirtyChunks,
+    markDirty,
 ) where
 
+import Control.Concurrent.STM (swapTVar)
+import Data.Aeson
 import Data.Bits (Bits (..))
 import Data.IntMap qualified as IntMap
 import Data.Map qualified as Map
@@ -22,12 +27,15 @@ import Data.Set qualified as Set
 import Optics
 import Packet.Types
 
-newtype BlockStateId = BlockStateId Int32 deriving stock (Eq)
+newtype BlockStateId = BlockStateId Int32
+    deriving stock (Eq)
+    deriving newtype (ToJSON, FromJSON)
 
 blockStateIdVarInt :: Iso' BlockStateId VarInt
 blockStateIdVarInt = iso (\(BlockStateId x) -> VarInt x) (\(VarInt x) -> BlockStateId x)
 
-newtype BiomeId = BiomeId Int32 deriving newtype (Eq)
+newtype BiomeId = BiomeId Int32
+    deriving newtype (Eq, ToJSON, FromJSON)
 
 air :: BlockStateId
 air = BlockStateId 0
@@ -52,9 +60,14 @@ data ChunkSection
         -- | overrides keyed by `y << 8 | z << 4 | x`
         (IntMap BlockStateId)
         BiomeId
-    deriving stock (Eq)
+    deriving stock (Eq, Generic)
 
-newtype Chunk = Chunk [ChunkSection] deriving (Eq)
+instance ToJSON ChunkSection
+instance FromJSON ChunkSection
+
+newtype Chunk = Chunk [ChunkSection]
+    deriving stock (Generic)
+    deriving newtype (ToJSON, FromJSON)
 
 emptyChunk :: BiomeId -> Chunk
 emptyChunk biome = Chunk (replicate 24 (FilledSection air biome))
@@ -95,11 +108,16 @@ chunkChanges radius start end =
 
 data World = World
     { worldChunks :: TVar (Map ChunkPos Chunk)
+    , dirtyChunks :: TVar (Set ChunkPos)
     , defaultBiome :: BiomeId
     }
 
 emptyWorld :: BiomeId -> STM World
-emptyWorld defaultBiome = flip World defaultBiome <$> newTVar Map.empty
+emptyWorld biome = worldFromChunks biome Map.empty
+
+worldFromChunks :: BiomeId -> Map ChunkPos Chunk -> STM World
+worldFromChunks biome initialChunks =
+    World <$> newTVar initialChunks <*> newTVar Set.empty <*> pure biome
 
 getChunk :: World -> ChunkPos -> STM Chunk
 getChunk World{..} pos = do
@@ -146,7 +164,7 @@ getSectionBlock idx (SparseSection base edits _) = IntMap.findWithDefault base i
 
 -- | Update a block in the 'World', returning True if and only if the block actually changed
 setBlockInMemoryOnly :: World -> Position -> BlockStateId -> STM Bool
-setBlockInMemoryOnly (World chunksVar defaultBiome) pos blockState = do
+setBlockInMemoryOnly (World chunksVar dirtyChunks defaultBiome) pos blockState = do
     chunks <- readTVar chunksVar
     let chunkPos = chunkPosOf pos
         chunk = fromMaybe (chunkWithFloor defaultBiome) (Map.lookup chunkPos chunks)
@@ -154,4 +172,22 @@ setBlockInMemoryOnly (World chunksVar defaultBiome) pos blockState = do
         Nothing -> pure False
         Just newChunk -> do
             writeTVar chunksVar $! Map.insert chunkPos newChunk chunks
+            modifyTVar' dirtyChunks (Set.insert chunkPos)
+
             pure True
+
+takeDirtyChunks :: World -> STM [(ChunkPos, Chunk)]
+takeDirtyChunks World{..} = do
+    dirty <- swapTVar dirtyChunks Set.empty
+    if Set.null dirty
+        then pure []
+        else do
+            chunks <- readTVar worldChunks
+            pure
+                [ (pos, chunk)
+                | pos <- Set.toList dirty
+                , Just chunk <- [Map.lookup pos chunks]
+                ]
+
+markDirty :: World -> ChunkPos -> STM ()
+markDirty World{dirtyChunks} pos = modifyTVar' dirtyChunks (Set.insert pos)
