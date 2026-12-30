@@ -9,7 +9,7 @@ import Control.Concurrent
 import Control.Concurrent.Async (concurrently_)
 import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
-import Logging (withLogger)
+import Logging (logIO, withLogger)
 import Login (serveConfiguration, serveLogin)
 import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
@@ -71,12 +71,12 @@ main = withLogger Debug $ \logger -> do
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
-    putStrLn "Listening on 127.0.0.1:25565"
+    logIO logger Info "Listening on 127.0.0.1:25565"
     listen listener 16
     vacuous $ infinitely $ do
         (client, _) <- accept listener
         forkFinally (serve statusResponseToSend initialServerState client) $ \result -> do
-            whenLeft_ result print
+            whenLeft_ result (logIO logger Error . show)
             close client
 
 serve :: StatusResponse -> ServerState -> Socket -> IO ()
@@ -93,7 +93,7 @@ serve statusResponseToSend serverState client = do
                             (profile, configConn) <- serveLogin loginConn serverState.logger
                             playConn <- serveConfiguration serverState configConn
                             servePlay serverState outbox profile playConn
-            whenLeft_ result (\err -> putStrLn ("Connection failed: " <> show err))
+            whenLeft_ result (\err -> logIO serverState.logger Error ("Connection failed: " <> show err))
             atomically (closeTBMQueue outbox) -- the end
     concurrently_ session (writer client outbox)
 
