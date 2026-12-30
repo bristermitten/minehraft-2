@@ -6,10 +6,10 @@ import Blocks
 import Colog
 import Connection
 import Control.Concurrent
-import Control.Concurrent.Async (concurrently_, withAsync)
+import Control.Concurrent.Async (concurrently_)
 import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
-import Logging (drainLogQueue, withLogger)
+import Logging (withLogger)
 import Login (serveConfiguration, serveLogin)
 import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
@@ -56,16 +56,18 @@ main = withLogger Debug $ \logger -> do
     playerRegistry <- newPlayerRegistry
     firstEntityId <- newTVarIO (EntityId 1)
 
+    world <- atomically (emptyWorld plains)
+
     let initialServerState =
             ServerState
                 playerRegistry
                 registryData
                 tags
                 itemBlocks
-                plains
                 playerEntityId
                 firstEntityId
                 logger
+                world
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
@@ -120,8 +122,3 @@ findEntityType name tags = do
     playerIdentifier <- mkIdentifier name
     entityType <- mkIdentifier "minecraft:entity_type"
     entryId entityType playerIdentifier tags
-
-loggingBackend :: LogAction IO Message
-loggingBackend =
-    filterBySeverity Info msgSeverity $
-        cmap fmtMessage logTextStdout

@@ -20,8 +20,8 @@ common shared
     , base            >=4.2 && <5
     , binary
     , bytestring
-    , containers
     , co-log
+    , containers
     , directory
     , filepath
     , generic-optics

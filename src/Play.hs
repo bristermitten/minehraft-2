@@ -2,12 +2,13 @@ module Play (
     servePlay,
 ) where
 
+import Colog
 import Connection
 import Control.Concurrent.Async
 import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
-import Logging (withPrefix, logIO)
+import Logging (logIO, withPrefix)
 import Packet (GameEvent (..), GameMode (..), Play, SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
 import Packet.Chunk (chunkData)
 import Packet.Types
@@ -18,7 +19,6 @@ import Play.KeepAlive
 import Player
 import Server
 import World
-import Colog
 
 servePlay :: (MonadIO m, MonadError Text m) => ServerState -> TBMQueue ByteString -> GameProfile -> Connection Play -> m ()
 servePlay serverState outbox profile conn = do
@@ -74,7 +74,12 @@ servePlay serverState outbox profile conn = do
     send conn (SetCenterChunk (ChunkPos 0 0))
 
     for_ (chunksAround 5 (ChunkPos 0 0)) $ \pos -> do
-        packet <- maybe (throwError "chunk too large") pure (chunkData pos (chunkWithFloor serverState.plainsBiome))
+        chunk <- atomically (getChunk serverState.world pos)
+        packet <-
+            maybe
+                (throwError "chunk too large")
+                pure
+                (chunkData pos chunk)
         send conn packet
 
     pending <- newTVarIO Nothing

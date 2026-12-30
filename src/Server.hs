@@ -1,11 +1,11 @@
 module Server where
 
 import Item
+import Logging (Logger)
 import Packet
 import Packet.Types (EntityId (..))
 import Player
 import World
-import Logging (Logger)
 
 data ServerState = ServerState
     { players :: PlayerRegistry
@@ -13,11 +13,11 @@ data ServerState = ServerState
     , registries :: [RegistryData]
     , tags :: UpdateTags
     , itemBlocks :: Map ItemId BlockStateId
-    , plainsBiome :: BiomeId
     , playerEntity :: Int32
     , nextEntityId :: TVar EntityId
     -- ^ the contents of this TVar is guaranteed to be an _unused_ entity ID
     , logger :: Logger
+    , world :: World
     }
 
 freshEntity :: ServerState -> STM EntityId

@@ -100,14 +100,19 @@ handlePacket = \case
                     OffHand -> Map.lookup Offhand pState.inventory.slots
 
             case usedItem >>= (\stack -> Map.lookup stack.itemId playEnv.serverState.itemBlocks) of
-                Just blockState -> broadcastPacket playEnv.serverState.players (BlockUpdate targetPos blockState)
+                Just blockState -> do
+                    setBlock playEnv.serverState.world targetPos blockState
+                    broadcastPacket
+                        playEnv.serverState.players
+                        (BlockUpdate targetPos blockState)
                 Nothing -> logSTM playEnv.logger Warning ("Player used non-block item: " <> show usedItem)
 
             queuePacket playEnv.player (AcknowledgeBlockChange seqId)
     PlayerAction{actionStatus, location, actionSequence} -> do
         playEnv <- ask
         atomically $ do
-            when (actionStatus == StartDigging) $
+            when (actionStatus == StartDigging) $ do
+                setBlock playEnv.serverState.world location air
                 broadcastPacket playEnv.serverState.players (BlockUpdate location air)
             queuePacket playEnv.player (AcknowledgeBlockChange actionSequence)
     packet -> do
@@ -132,7 +137,6 @@ handlePacket = \case
 
         playState <- get
         playEnv <- ask
-        let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
 
         atomically $
             modifyTVar'
@@ -144,7 +148,6 @@ handlePacket = \case
         let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
         put newState
 
-        
         when (newState.currentChunk /= playState.currentChunk) $ do
             logIO playEnv.logger Debug ("Moving to chunk " <> show (chunkX, chunkZ))
 
@@ -155,9 +158,9 @@ handlePacket = \case
             for_ chunksToUnload $ \unload ->
                 sendPacket (UnloadChunk unload)
 
-            for_ chunksToLoad $ \load ->
-                whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
-                    sendPacket chunk
+            for_ chunksToLoad $ \load -> do
+                chunk <- atomically $ getChunk playEnv.serverState.world load
+                whenJust (chunkData load chunk) sendPacket
 
 broadcastMovement :: PlayerRegistry -> Player -> Bool -> STM ()
 broadcastMovement players movingPlayer onGround = do

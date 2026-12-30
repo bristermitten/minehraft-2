@@ -1,8 +1,21 @@
-module World where
+module World (
+    BlockStateId (..),
+    blockStateIdVarInt,
+    ChunkPos (..),
+    BiomeId (..),
+    ChunkSection (..),
+    Chunk (..),
+    World,
+    air,
+    chunkChanges,
+    chunksAround,
+    getChunk,
+    emptyWorld,
+    setBlock,
+) where
 
 import Data.Bits (Bits (..))
 import Data.IntMap qualified as IntMap
-import Data.List ((!!))
 import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Optics
