@@ -68,7 +68,7 @@ servePlay serverState outbox profile conn = do
             $ \player -> runExceptT $ do
                 pState <- readTVarIO player.state
                 let pos = pState.position
-                    startChunk = ChunkPos (floor @_ @Int32 pos.x `shiftR` 4) (floor @_ @Int32 pos.z `shiftR` 4)
+                    startChunk = chunkPosFromCoords pos.x pos.z
                     teleportId = VarInt 64
                 send
                     conn

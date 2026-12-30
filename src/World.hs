@@ -2,6 +2,7 @@ module World (
     BlockStateId (..),
     blockStateIdVarInt,
     ChunkPos (..),
+    chunkPosFromCoords,
     BiomeId (..),
     ChunkSection (..),
     Chunk (..),
@@ -37,6 +38,9 @@ stone = BlockStateId 1 -- will 1 be stone? who knows
 data ChunkPos
     = ChunkPos {x :: Int32, z :: Int32}
     deriving stock (Eq, Show, Ord)
+
+chunkPosFromCoords :: Double -> Double -> ChunkPos
+chunkPosFromCoords x z = ChunkPos (floor @_ @Int32 x `shiftR` 4) (floor @_ @Int32 z `shiftR` 4)
 
 -- A 16x16x16 cube
 data ChunkSection

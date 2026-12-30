@@ -132,8 +132,7 @@ handlePacket = \case
                 (\s -> s{position = s.position{Player.State.yaw = yaw, pitch = pitch, headYaw = yaw}})
 
     updatePlayerPosition x feetY z = do
-        let chunkX = floor @_ @Int32 x `shiftR` 4
-        let chunkZ = floor @_ @Int32 z `shiftR` 4
+        let chunkPos = chunkPosFromCoords x z
 
         playState <- get
         playEnv <- ask
@@ -145,11 +144,11 @@ handlePacket = \case
                     s{position = s.position{Player.State.x = x, y = feetY, z = z}}
                 )
 
-        let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
+        let newState = playState{currentChunk = chunkPos}
         put newState
 
         when (newState.currentChunk /= playState.currentChunk) $ do
-            logIO playEnv.logger Debug ("Moving to chunk " <> show (chunkX, chunkZ))
+            logIO playEnv.logger Debug ("Moving to chunk " <> show chunkPos)
 
             sendPacket (SetCenterChunk newState.currentChunk)
             let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
