@@ -6,6 +6,8 @@ module Packet.Play.Entity (
     SetEntityMetadata (..),
     EquipmentSlot (..),
     SetEquipment (..),
+    SetContainerContent(..),
+    WindowId(..)
 ) where
 
 import Data.Binary
@@ -115,3 +117,30 @@ instance Send SetEquipment where
             putWord8 (equipmentSlotId eSlot .|. 127)
             putSlot slot
             putEquipments (restH :| restT)
+
+
+data SetContainerContent = SetContainerContent {
+    windowId :: WindowId,
+    stateId :: VarInt,
+    slotData :: [Maybe ItemStack],
+    carriedItem :: Maybe ItemStack
+}
+
+data WindowId = PlayerInventoryWindow | OtherWindowId VarInt
+
+windowIdVal :: WindowId -> VarInt
+windowIdVal PlayerInventoryWindow = VarInt 0
+windowIdVal (OtherWindowId other) = other
+
+instance Send SetContainerContent where
+    type SendState SetContainerContent = Play
+
+    putPacket SetContainerContent{..} = do
+        put (VarInt 0x12)
+
+        put (windowIdVal windowId)
+        put stateId
+        putLengthedList putSlot slotData
+        putSlot carriedItem
+
+        
