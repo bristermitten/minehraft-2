@@ -1,10 +1,9 @@
 module Play.Join (
-    onJoin,
     onLeave,
     announce,
+    announceJoin
 ) where
 
-import Control.Concurrent.STM.TBMQueue (TBMQueue)
 import Packet (PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), RemoveEntities (RemoveEntities), SpawnEntity (..), SystemChat (..))
 import Packet.Types (
     EntityId (..),
@@ -14,10 +13,22 @@ import Packet.Types (
     gameProfileName,
     toAngle,
  )
-import Player (Player (..), PlayerId (PlayerId), PlayerRegistry, broadcastPacket, broadcastPacketWhen, onlinePlayers, playerIdToEntityId, queuePacket, register, unregister)
+import Player (Player (..), PlayerId (PlayerId), PlayerRegistry, broadcastPacket, onlinePlayers, playerIdToEntityId, queuePacket, unregister)
 import Player.State (PlayerPosition (..), PlayerState (..))
 import Player.Sync (showAppearance, syncSelf)
 import Server (ServerState (playerEntity, players))
+
+announceJoin :: ServerState -> Player -> STM ()
+announceJoin serverState registered = do
+    announce
+        serverState.players
+        (gameProfileName registered.gameProfile <> " joined the game!! wow how awesome")
+
+    -- tell the new player about all the existing players
+    others <- filter (/= registered) <$> onlinePlayers serverState.players
+    for_ others (showPlayers serverState.playerEntity [registered])
+    showPlayers serverState.playerEntity others registered
+    syncSelf registered
 
 onLeave :: ServerState -> Player -> STM ()
 onLeave serverState player = do
@@ -29,34 +40,6 @@ onLeave serverState player = do
     announce
         serverState.players
         (gameProfileName player.gameProfile <> " left the MineHraft server :(")
-
-onJoin :: GameProfile -> ServerState -> EntityId -> TBMQueue ByteString -> STM Player
-onJoin profile serverState entityId packetQueue = do
-    registered <- register profile serverState.players entityId packetQueue
-
-    announce
-        serverState.players
-        (gameProfileName profile <> " joined the game!! wow how awesome")
-
-    broadcastPacketWhen
-        serverState.players
-        (\player -> player.playerId /= registered.playerId)
-        (playerInfo [registered])
-
-    spawnPacket <- spawnPlayerPacket serverState.playerEntity registered
-
-    broadcastPacketWhen
-        serverState.players
-        (\player -> player.playerId /= registered.playerId)
-        spawnPacket
-
-    -- tell the new player about all the existing players
-    others <- filter (/= registered) <$> onlinePlayers serverState.players
-
-    for_ others (showPlayers serverState.playerEntity [registered]) -- show the newcomer to everyone already online
-    showPlayers serverState.playerEntity others registered -- show everyone already online to the newcomer
-    syncSelf registered
-    pure registered
 
 showPlayers :: Int32 -> [Player] -> Player -> STM ()
 showPlayers entityType subjects viewer = do

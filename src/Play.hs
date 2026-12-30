@@ -8,7 +8,9 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
+import Data.Bits
 import Logging (logIO, withPrefix)
+import Packet
 import Packet (GameEvent (..), GameMode (..), Play, SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
 import Packet.Chunk (chunkData)
 import Packet.Types
@@ -17,6 +19,8 @@ import Play.Handler
 import Play.Join
 import Play.KeepAlive
 import Player
+import Player (register)
+import Player.State
 import Server
 import World
 
@@ -54,49 +58,52 @@ servePlay serverState outbox profile conn = do
                 , enforcesSecureChat = False
                 }
     send conn loginPacket
-    let tpPacket =
-            SyncPlayerPosition
-                { teleportId = VarInt 67
-                , x = 0
-                , y = 64
-                , z = 0
-                , velX = 0
-                , velY = 0
-                , velZ = 0
-                , yaw = 0
-                , pitch = 0
-                , flags = []
-                }
-    send conn tpPacket
 
-    send conn StartWaitingForChunks
-
-    send conn (SetCenterChunk (ChunkPos 0 0))
-
-    for_ (chunksAround 5 (ChunkPos 0 0)) $ \pos -> do
-        chunk <- atomically (getChunk serverState.world pos)
-        packet <-
-            maybe
-                (throwError "chunk too large")
-                pure
-                (chunkData pos chunk)
-        send conn packet
-
-    pending <- newTVarIO Nothing
-    let initialPlayState = PlayState (Just (VarInt 67)) (ChunkPos 0 0)
-
+    pendingKeepAlive <- newTVarIO Nothing
     result <-
         liftIO
             $ bracket
-                (atomically (onJoin profile serverState entityId outbox))
+                (atomically (register profile serverState.players entityId outbox))
                 (atomically . onLeave serverState)
-            $ \player -> do
+            $ \player -> runExceptT $ do
+                pState <- readTVarIO player.state
+                let pos = pState.position
+                    startChunk = ChunkPos (floor @_ @Int32 pos.x `shiftR` 4) (floor @_ @Int32 pos.z `shiftR` 4)
+                    teleportId = VarInt 64
+                send
+                    conn
+                    SyncPlayerPosition
+                        { teleportId = teleportId
+                        , x = pos.x
+                        , y = pos.y
+                        , z = pos.z
+                        , velX = 0
+                        , velY = 0
+                        , velZ = 0
+                        , yaw = pos.yaw
+                        , pitch = pos.pitch
+                        , flags = []
+                        }
+                send conn StartWaitingForChunks
+                send conn (SetCenterChunk startChunk)
+
+                for_ (chunksAround 5 startChunk) $ \cPos -> do
+                    chunk <- atomically (getChunk serverState.world cPos)
+                    packet <- maybe (throwError "chunk too large") pure (chunkData cPos chunk)
+                    send conn packet
+
+                atomically (announceJoin serverState player)
                 logIO playerLogger Info "Entering playLoop"
-                let playEnv = PlayEnv conn pending serverState player playerLogger
-                race
-                    (runExceptT (runReaderT (ticker 0) playEnv))
-                    (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
-    either throwError pure (either (fmap absurd) (fmap absurd) result)
+
+                let initialPlayState = PlayState (Just teleportId) startChunk
+                    playEnv = PlayEnv conn pendingKeepAlive serverState player playerLogger
+                playLoopResult <-
+                    liftIO $
+                        race
+                            (runExceptT (runReaderT (ticker 0) playEnv))
+                            (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))
+                either (either throwError absurd) (either throwError absurd) playLoopResult
+    either throwError pure result
 
 playLoop :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m, MonadState PlayState m) => m Void
 playLoop =
