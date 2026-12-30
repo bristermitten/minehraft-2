@@ -141,10 +141,17 @@ handlePacket = \case
                     s{position = s.position{Player.State.x = x, y = feetY, z = z}}
                 )
 
+        let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
+        put newState
+
+        
         when (newState.currentChunk /= playState.currentChunk) $ do
+            logIO playEnv.logger Debug ("Moving to chunk " <> show (chunkX, chunkZ))
+
             sendPacket (SetCenterChunk newState.currentChunk)
             let (chunksToLoad, chunksToUnload) = chunkChanges 5 playState.currentChunk newState.currentChunk
 
+            logIO playEnv.logger Debug ("Updated chunks: " <> show (chunksToLoad, chunksToUnload))
             for_ chunksToUnload $ \unload ->
                 sendPacket (UnloadChunk unload)
 
