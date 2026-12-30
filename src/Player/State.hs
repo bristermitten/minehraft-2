@@ -10,8 +10,20 @@ import Packet.Play (PlayerInputType (..))
 
 data PlayerState = PlayerState
     { inputFlags :: [PlayerInputType]
+    , position :: PlayerPosition
     , inventory :: Inventory
     }
+    deriving stock  (Show)
+
+data PlayerPosition = PlayerPosition
+    { x :: Double
+    , y :: Double
+    , z :: Double
+    , yaw :: Float
+    , headYaw :: Float
+    , pitch :: Float
+    }
+    deriving stock  (Eq, Show, Generic)
 
 setSlot :: InventorySlot -> Maybe ItemStack -> Inventory -> Inventory
 setSlot slot stack inv =
@@ -27,7 +39,7 @@ applyInput :: [PlayerInputType] -> PlayerState -> PlayerState
 applyInput inputs playerState = playerState{inputFlags = inputs}
 
 -- | The public output of how a player appears to other players, derived from its internal state
-data Appearance = Appearance {flags :: [EntityFlag], pose :: Pose} deriving (Eq)
+data Appearance = Appearance {flags :: [EntityFlag], pose :: Pose} deriving stock (Eq)
 
 appearance :: PlayerState -> Appearance
 appearance playerState =
@@ -51,7 +63,7 @@ data Equipment = Equipment
     , leggings :: Maybe ItemStack
     , boots :: Maybe ItemStack
     }
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 equipment :: PlayerState -> Equipment
 equipment st =

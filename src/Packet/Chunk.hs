@@ -25,8 +25,8 @@ chunkData pos (Chunk sections) = do
     pure (ChunkData pos (VarInt size) bytes)
 
 putSection :: ChunkSection -> Put
-putSection (FilledSection state@(BlockStateId block) (BiomeId biome)) = do
-    putInt16be (if state == air then 0 else 4096) -- non-air block count
+putSection (FilledSection blockState@(BlockStateId block) (BiomeId biome)) = do
+    putInt16be (if blockState == air then 0 else 4096) -- non-air block count
     putInt16be 0 -- todo fluids
     putPalletedContainer block
     putPalletedContainer biome

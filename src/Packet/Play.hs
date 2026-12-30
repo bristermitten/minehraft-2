@@ -65,7 +65,9 @@ instance BitMask PlayerInputType where
     maskId InputSneak = 0x20
     maskId InputSprint = 0x40
 
-data SetMovementFlag = OnGround | PushingAgainstWall deriving (Show, Enum, Bounded, Eq)
+data SetMovementFlag = OnGround | PushingAgainstWall
+    deriving
+        (Show, Enum, Bounded, Eq)
 
 instance BitMask SetMovementFlag where
     maskId OnGround = 0x01

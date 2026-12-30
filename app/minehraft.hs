@@ -13,6 +13,7 @@ import Network.Socket.ByteString qualified as Socket
 import Packet
 import Packet.Types
 import Play (servePlay)
+import Player (newPlayerRegistry)
 import Registry
 import Server
 import Status (serveStatus)
@@ -44,9 +45,9 @@ main = do
     statusResponseToSend <- maybe (die "server status too long") pure (statusResponse status)
     listener <- socket AF_INET Stream defaultProtocol
 
-    playerMap <- newTVarIO mempty
+    playerRegistry <- newPlayerRegistry
     firstEntityId <- newTVarIO (EntityId 1)
-    let initialServerState = ServerState playerMap registryData tags plains playerEntityId firstEntityId
+    let initialServerState = ServerState playerRegistry registryData tags plains playerEntityId firstEntityId
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))

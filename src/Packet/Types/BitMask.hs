@@ -11,7 +11,7 @@ import Data.Bits
 
 class (Enum a, Bounded a) => BitMask a where
     type MaskSize a :: Type
-    type MaskSize a = Word8
+    type MaskSize _a = Word8
     maskId :: a -> MaskSize a
 
 toBitMask :: (BitMask a, Bits (MaskSize a), Num (MaskSize a)) => [a] -> MaskSize a

@@ -16,8 +16,8 @@ import Data.Binary.Put (putDoublebe, putFloatbe)
 import Packet.Class
 import Packet.Play (Play)
 import Packet.Types
-import Prelude hiding (get, put)
 import Packet.Types.Entity
+import Prelude hiding (get, put)
 
 data SyncPlayerPosition = SyncPlayerPosition
     { teleportId :: VarInt

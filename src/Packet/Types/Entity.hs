@@ -2,9 +2,9 @@ module Packet.Types.Entity (
     EntityId (..),
     putEntityIdAsVarInt,
     getEntityIdAsVarInt,
-    Hand(..),
+    Hand (..),
     putHand,
-    getHand
+    getHand,
 ) where
 
 import Data.Binary
@@ -25,8 +25,7 @@ instance Binary EntityId where
     put (EntityId i) = putInt32be i
     get = EntityId <$> getInt32be
 
-
-data Hand = MainHand | OffHand deriving Show
+data Hand = MainHand | OffHand deriving (Show)
 
 putHand :: Hand -> Put
 putHand hand = put (handVal hand)

@@ -41,6 +41,7 @@ recv conn = do
     buffered <- readIORef conn.leftover
     feed (decoder `pushChunk` buffered)
   where
+    decoder :: Decoder (Incoming s)
     decoder = runGetIncremental (getFrame getIncoming)
 
     feed :: Decoder (Incoming s) -> m (Incoming s)

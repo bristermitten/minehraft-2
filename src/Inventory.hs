@@ -2,13 +2,12 @@ module Inventory where
 
 import Data.Map qualified as Map
 import Item
-import Witch
 
 data Inventory = Inventory
     { slots :: Map InventorySlot ItemStack
     , selectedSlot :: HotbarSlot
     }
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 heldItem :: Inventory -> Maybe ItemStack
 heldItem inv = Map.lookup (Hotbar inv.selectedSlot) inv.slots
@@ -17,7 +16,7 @@ emptyInventory :: Inventory
 emptyInventory = Inventory mempty (HotbarSlot 0)
 
 newtype HotbarSlot = HotbarSlot Word16
-    deriving (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show)
 
 mkHotbarSlot :: Word16 -> Maybe HotbarSlot
 mkHotbarSlot n
@@ -31,15 +30,15 @@ data InventorySlot
     | MainInventory Int -- 0..26
     | Hotbar HotbarSlot
     | Offhand
-    deriving (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show)
 
 data ArmorSlot = Helmet | Chestplate | Leggings | Boots
-    deriving (Eq, Ord, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 data CreativeSlotTarget
     = DropItem
     | PutInSlot InventorySlot
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 parseCreativeSlot :: Int16 -> Maybe CreativeSlotTarget
 parseCreativeSlot (-1) = Just DropItem
@@ -54,3 +53,11 @@ parseCreativeSlot n
     | n >= 36 && n <= 44 = PutInSlot . Hotbar <$> mkHotbarSlot (fromIntegral n - 36)
     | n == 45 = Just (PutInSlot Offhand)
     | otherwise = Nothing
+
+toContainerSlots :: Inventory -> [Maybe ItemStack]
+toContainerSlots inv =
+    [ case parseCreativeSlot i of
+        Just (PutInSlot slot) -> Map.lookup slot inv.slots
+        _ -> Nothing
+    | i <- [0 .. 45]
+    ]

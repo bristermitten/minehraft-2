@@ -17,14 +17,16 @@ common shared
   build-depends:
     , aeson
     , async
-    , base        >=4.2 && <5
+    , base            >=4.2 && <5
     , binary
     , bytestring
     , containers
     , directory
     , filepath
+    , generic-optics
     , mtl
     , network
+    , optics
     , relude
     , stm
     , stm-chans
@@ -42,7 +44,14 @@ common shared
     RecordWildCards
     TypeFamilies
 
-  ghc-options:        -Wunused-top-binds -Wall
+  ghc-options:
+    -Weverything -Wno-unused-packages -Wno-missing-role-annotations
+    -Wno-implicit-prelude -Wno-missing-safe-haskell-mode
+    -Wno-missed-specialisations -Wno-missing-kind-signatures
+    -Wno-missing-poly-kind-signatures -Wno-unsafe
+    -Wno-missing-local-signatures -Wno-all-missed-specialisations
+    -Wno-safe -Wno-missing-import-lists -Wno-missing-export-lists
+
   mixins:
     base hiding (Prelude),
     relude (Relude as Prelude),
@@ -59,6 +68,8 @@ library
   hs-source-dirs:  src/
   exposed-modules:
     Connection
+    Inventory
+    Item
     Login
     Packet
     Packet.Chunk
@@ -96,5 +107,3 @@ library
     Status
     Tags
     World
-    Inventory
-    Item

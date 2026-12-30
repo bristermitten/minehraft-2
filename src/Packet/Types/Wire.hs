@@ -29,17 +29,17 @@ import Witch (into, tryInto, unsafeInto)
 import Prelude hiding (get, put)
 
 newtype VarInt = VarInt Int32
-    deriving (Eq, Ord, Show)
+    deriving stock  (Eq, Ord, Show)
 
 instance Binary VarInt where
     get = VarInt <$> go 0
       where
         go :: Int -> Get Int32
-        go shift = do
-            when (shift > 28) $ fail "VarInt longer than 5 bytes"
+        go shiftLen = do
+            when (shiftLen > 28) $ fail "VarInt longer than 5 bytes"
             b <- getWord8
-            let low = into @Int32 (b .&. 0x7f) `shiftL` shift
-            if testBit b 7 then (low .|.) <$> go (shift + 7) else pure low
+            let low = into @Int32 (b .&. 0x7f) `shiftL` shiftLen
+            if testBit b 7 then (low .|.) <$> go (shiftLen + 7) else pure low
 
     put (VarInt n)
         | n .&. complement 0x7f == 0 = putWord8 (low7 n)
@@ -70,7 +70,7 @@ data McString
         VarInt
         -- | String data encoded in the minecraft format (just UTF-8)
         ByteString
-    deriving (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show)
 
 mcString :: Text -> Maybe McString
 mcString text = do
@@ -82,19 +82,10 @@ mcString text = do
 putMcString :: McString -> Put
 putMcString (McString len bytes) = put len >> putByteString bytes
 
-getUUID :: Get UUID
-getUUID = fromWords64 <$> getWord64be <*> getWord64be
-
-putUUID :: UUID -> Put
-putUUID uuid = do
-    let (high, low) = toWords64 uuid
-    putWord64be high
-    putWord64be low
-
 type Username = BoundedText 16
 
 data BoundedText (n :: Nat) = BoundedText VarInt ByteString
-    deriving (Show)
+    deriving stock (Show)
 
 boundedTextVal :: BoundedText n -> ByteString
 boundedTextVal (BoundedText _ v) = v
@@ -117,7 +108,7 @@ instance (KnownNat n) => Binary (BoundedText n) where
 {- | A list with its length, a "Prefixed Array" in the protocol terminology.
 You can assume that the length will fit inside a 'VarInt'.
 -}
-data CountedList a = CountedList VarInt [a] deriving (Show)
+data CountedList a = CountedList VarInt [a] deriving stock (Show)
 
 -- | Create a 'CountedList' or fail if the length would be too long
 counted :: [a] -> Maybe (CountedList a)
@@ -129,7 +120,7 @@ putCounted :: (a -> Put) -> CountedList a -> Put
 putCounted putItem (CountedList count items) = put count *> traverse_ putItem items
 
 -- | A map-like structure, internally represented as a 'CountedList' of keys and values
-newtype CountedMap k a = CountedMap (CountedList (k, a)) deriving (Show)
+newtype CountedMap k a = CountedMap (CountedList (k, a)) deriving stock (Show)
 
 countedMap :: (a -> Maybe b) -> Map k a -> Maybe (CountedMap k b)
 countedMap f =

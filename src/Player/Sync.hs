@@ -1,9 +1,25 @@
 module Player.Sync where
 
-import Control.Concurrent.STM
-import Item
-import Packet.Play.Entity (EquipmentSlot, SetEntityMetadata (..), SetEquipment (SetEquipment))
-import Player
+import Control.Concurrent.STM (stateTVar)
+import Inventory
+import Item (ItemStack)
+import Packet (SetHeldSlot (..))
+import Packet.Play.Entity (
+    EquipmentSlot,
+    SetContainerContent (..),
+    SetEntityMetadata (SetEntityMetadata),
+    SetEquipment (SetEquipment),
+    WindowId (..),
+ )
+import Packet.Types (VarInt (VarInt))
+import Player (
+    Player (..),
+    PlayerId,
+    PlayerRegistry,
+    broadcastPacketWhen,
+    playerIdToEntityId,
+    queuePacket,
+ )
 import Player.State
 
 updateState :: Player -> (PlayerState -> PlayerState) -> STM (PlayerState, PlayerState)
@@ -17,7 +33,7 @@ appearancePacket playerId playerAppearance =
 equipmentPacket :: PlayerId -> NonEmpty (EquipmentSlot, Maybe ItemStack) -> SetEquipment
 equipmentPacket playerId = SetEquipment (playerIdToEntityId playerId)
 
-modifyAndSync :: TVar (Map PlayerId Player) -> Player -> (PlayerState -> PlayerState) -> STM ()
+modifyAndSync :: PlayerRegistry -> Player -> (PlayerState -> PlayerState) -> STM ()
 modifyAndSync players playerToUpdate update = do
     (old, new) <- updateState playerToUpdate update
     let others = ((/=) `on` (.playerId)) playerToUpdate
@@ -37,8 +53,20 @@ modifyAndSync players playerToUpdate update = do
 showAppearance :: Player -> Player -> STM ()
 showAppearance viewer subject = do
     playerState <- readTVar subject.state
-    
+
     queuePacket viewer (appearancePacket subject.playerId (appearance playerState))
 
     whenJust (nonEmpty (occupiedEquipment (equipment playerState))) $ \equipped ->
         queuePacket viewer (equipmentPacket subject.playerId equipped)
+
+syncSelf :: Player -> STM ()
+syncSelf player = do
+    playerState <- readTVar player.state
+    queuePacket player $
+        SetContainerContent
+            { windowId = PlayerInventoryWindow
+            , stateId = VarInt 0
+            , slotData = toContainerSlots playerState.inventory
+            , carriedItem = Nothing
+            }
+    queuePacket player (SetHeldSlot playerState.inventory.selectedSlot)

@@ -14,7 +14,7 @@ data GameProfile = GameProfile
     , username :: Username
     , properties :: Maybe Textures
     }
-    deriving (Show)
+    deriving stock (Show)
 
 gameProfileName :: GameProfile -> Text
 gameProfileName gp = decodeUtf8 (boundedTextVal gp.username)

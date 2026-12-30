@@ -2,7 +2,7 @@ module World where
 
 import Data.Set qualified as Set
 
-newtype BlockStateId = BlockStateId Int32 deriving (Eq)
+newtype BlockStateId = BlockStateId Int32 deriving stock (Eq)
 
 newtype BiomeId = BiomeId Int32
 
@@ -14,7 +14,7 @@ stone = BlockStateId 1 -- will 1 be stone? who knows
 
 data ChunkPos
     = ChunkPos {x :: Int32, z :: Int32}
-    deriving (Eq, Show, Ord)
+    deriving stock (Eq, Show, Ord)
 
 -- A 16x16x16 cube
 data ChunkSection

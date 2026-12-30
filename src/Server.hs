@@ -6,7 +6,8 @@ import Player
 import World
 
 data ServerState = ServerState
-    { players :: TVar (Map PlayerId Player)
+    { players :: PlayerRegistry
+    -- ^ the current online players
     , registries :: [RegistryData]
     , tags :: UpdateTags
     , plainsBiome :: BiomeId

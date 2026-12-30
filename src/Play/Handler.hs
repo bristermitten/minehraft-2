@@ -17,7 +17,7 @@ import Player.Sync (modifyAndSync)
 import Server
 import World
 
-handlePacket :: (Monad m, MonadIO m, MonadError Text m, MonadState PlayState m, MonadReader PlayEnv m) => Incoming Play -> m ()
+handlePacket :: (MonadIO m, MonadError Text m, MonadState PlayState m, MonadReader PlayEnv m) => Incoming Play -> m ()
 handlePacket = \case
     KeepAliveSB{keepAliveId} -> do
         playEnv <- ask
@@ -96,9 +96,9 @@ handlePacket = \case
     updatePlayerRotation yaw pitch = do
         playEnv <- ask
         atomically $ do
-            writeTVar playEnv.player.yaw yaw
-            writeTVar playEnv.player.pitch pitch
-            writeTVar playEnv.player.headYaw yaw
+            modifyTVar'
+                playEnv.player.state
+                (\s -> s{position = s.position{Player.State.yaw = yaw, pitch = pitch, headYaw = yaw}})
 
     updatePlayerPosition x feetY z = do
         let chunkX = floor @_ @Int32 x `shiftR` 4
@@ -108,7 +108,12 @@ handlePacket = \case
         playEnv <- ask
         let newState = playState{currentChunk = ChunkPos chunkX chunkZ}
 
-        atomically $ writeTVar playEnv.player.position (PlayerPosition x feetY z)
+        atomically $
+            modifyTVar'
+                playEnv.player.state
+                ( \s ->
+                    s{position = s.position{Player.State.x = x, y = feetY, z = z}}
+                )
 
         when (newState.currentChunk /= playState.currentChunk) $ do
             sendPacket (SetCenterChunk newState.currentChunk)
@@ -121,17 +126,15 @@ handlePacket = \case
                 whenJust (chunkData load (chunkWithFloor playEnv.serverState.plainsBiome)) $ \chunk ->
                     sendPacket chunk
 
-broadcastMovement :: TVar (Map PlayerId Player) -> Player -> Bool -> STM ()
+broadcastMovement :: PlayerRegistry -> Player -> Bool -> STM ()
 broadcastMovement players movingPlayer onGround = do
-    pos <- readTVar movingPlayer.position
-    yaw <- readTVar movingPlayer.yaw
-    headYaw <- readTVar movingPlayer.headYaw
-    pitch <- readTVar movingPlayer.pitch
+    pState <- readTVar movingPlayer.state
+    let PlayerPosition{..} = pState.position
 
     let teleport =
             TeleportEntity
                 (playerIdToEntityId movingPlayer.playerId)
-                (Linear pos.x pos.y pos.z)
+                (Linear x y z)
                 yaw
                 pitch
                 onGround

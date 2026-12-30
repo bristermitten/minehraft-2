@@ -2,9 +2,9 @@ module Item where
 
 import Data.Binary
 import Data.Binary.Get (getRemainingLazyByteString)
+import Data.Binary.Put (putByteString)
 import Packet.Types
 import Prelude hiding (get, put)
-import Data.Binary.Put (putByteString)
 
 newtype ItemId = ItemId Int32
     deriving (Eq, Ord, Show)
@@ -39,15 +39,12 @@ data ItemStack = ItemStack
     }
     deriving (Eq, Show)
 
-
 putSlot :: Maybe ItemStack -> Put
 putSlot Nothing = put (VarInt 0)
 putSlot (Just (ItemStack (ItemId rawId) count itemData)) = do
     put (VarInt count)
     put (VarInt rawId)
     putItemData itemData
-
-
 
 getSlot :: Get (Maybe ItemStack)
 getSlot = do

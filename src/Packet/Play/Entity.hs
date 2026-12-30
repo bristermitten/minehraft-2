@@ -6,21 +6,31 @@ module Packet.Play.Entity (
     SetEntityMetadata (..),
     EquipmentSlot (..),
     SetEquipment (..),
-    SetContainerContent(..),
-    WindowId(..)
+    SetContainerContent (..),
+    WindowId (..),
+    SetHeldSlot(..)
 ) where
 
-import Data.Binary
+import Data.Binary (Binary (put), Put, putWord8)
 import Data.Binary.Put (putDoublebe)
 import Data.Bits ((.|.))
 import Data.UUID (UUID)
-import Inventory (ArmorSlot (..))
-import Item
-import Packet.Class
+import Inventory (ArmorSlot (..), HotbarSlot (..))
+import Item (ItemStack, putSlot)
+import Packet.Class (Send (..))
 import Packet.Play (Play)
 import Packet.Play.Metadata (EntityMetadata (..), putMetaEntry)
-import Packet.Play.Movement
-import Packet.Types
+import Packet.Play.Movement (Hand (..))
+import Packet.Types (
+    Angle,
+    EntityId (..),
+    LpVec3,
+    VarInt (..),
+    putAngle,
+    putEntityIdAsVarInt,
+    putLengthedList,
+    putLpVec3,
+ )
 import Prelude hiding (get, put)
 
 data SpawnEntity = SpawnEntity
@@ -118,13 +128,12 @@ instance Send SetEquipment where
             putSlot slot
             putEquipments (restH :| restT)
 
-
-data SetContainerContent = SetContainerContent {
-    windowId :: WindowId,
-    stateId :: VarInt,
-    slotData :: [Maybe ItemStack],
-    carriedItem :: Maybe ItemStack
-}
+data SetContainerContent = SetContainerContent
+    { windowId :: WindowId
+    , stateId :: VarInt
+    , slotData :: [Maybe ItemStack]
+    , carriedItem :: Maybe ItemStack
+    }
 
 data WindowId = PlayerInventoryWindow | OtherWindowId VarInt
 
@@ -143,4 +152,11 @@ instance Send SetContainerContent where
         putLengthedList putSlot slotData
         putSlot carriedItem
 
-        
+newtype SetHeldSlot = SetHeldSlot HotbarSlot
+
+instance Send SetHeldSlot where
+    type SendState SetHeldSlot = Play
+
+    putPacket (SetHeldSlot (HotbarSlot idx)) = do
+        put (VarInt 0x6B)
+        put (VarInt (fromIntegral idx))
