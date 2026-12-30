@@ -4,6 +4,7 @@ module Play.Handler (
 
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
+import Inventory
 import Packet (Hand (..), Incoming (..), Play, PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SwingAnimation (SwingAnimation), SwingAnimationType (Whack), TeleportEntity (..), UnloadChunk (..))
 import Packet.Chunk (chunkData)
 import Packet.Types
@@ -11,6 +12,7 @@ import Play.Env
 import Play.Join (announce)
 import Play.KeepAlive (ackKeepAlive)
 import Player
+import Player.State
 import Player.State (applyInput)
 import Player.Sync (modifyAndSync)
 import Server
@@ -64,6 +66,19 @@ handlePacket = \case
             announce
                 serverState.players
                 ("[" <> gameProfileName author <> "] " <> message)
+    SetCreativeModeSlot slot item -> do
+        case parseCreativeSlot slot of
+            Nothing -> vacuous $ kickClient "Invalid Creative Slot"
+            Just DropItem -> vacuous $ kickClient "Sorry idk how to handle DropItem yet"
+            Just (PutInSlot slot') -> do
+                player <- asks (.player)
+                atomically $ modifyTVar' player.state (\s -> s{inventory = setSlot slot' item s.inventory})
+    SetCarriedItem slot -> do
+        case mkHotbarSlot slot of
+            Nothing -> vacuous $ kickClient "Bad hotbar slot"
+            Just slot' -> do
+                player <- asks (.player)
+                atomically $ modifyTVar' player.state (\s -> s{inventory = selectHotbar slot' s.inventory})
     packet -> print packet
   where
     broadcastNewMovement onGround = do

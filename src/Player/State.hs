@@ -2,12 +2,24 @@
 
 module Player.State where
 
+import Inventory
 import Packet (EntityFlag (..), EntityMetadata (..), MetaEntry (..), MetaKey (..), Pose (..))
 import Packet.Play (PlayerInputType (..))
+import qualified Data.Map as Map
+import Item
 
-newtype PlayerState = PlayerState
+data PlayerState = PlayerState
     { inputFlags :: [PlayerInputType]
+    , inventory :: Inventory
     }
+
+setSlot :: InventorySlot -> Maybe ItemStack -> Inventory -> Inventory
+setSlot slot stack inv =
+    inv{slots = Map.alter (const stack) slot inv.slots}
+
+selectHotbar :: HotbarSlot -> Inventory -> Inventory
+selectHotbar slot inv = inv{selectedSlot = slot}
+
 
 isSneaking :: PlayerState -> Bool
 isSneaking playerState = InputSneak `elem` playerState.inputFlags
@@ -30,3 +42,28 @@ appearanceToMetadata Appearance{..} =
         [ SharedFlags := flags
         , PoseKey := pose
         ]
+
+
+-- Public equipment view for the SetEquipment packet
+data Equipment = Equipment
+    { mainHand :: Maybe ItemStack
+    , offHand :: Maybe ItemStack
+    , helmet :: Maybe ItemStack
+    , chestplate :: Maybe ItemStack
+    , leggings :: Maybe ItemStack
+    , boots :: Maybe ItemStack
+    }
+    deriving (Eq, Show)
+
+equipment :: PlayerState -> Equipment
+equipment st =
+    Equipment
+        { mainHand = heldItem st.inventory
+        , offHand = slot Offhand
+        , helmet = slot (Armor Helmet)
+        , chestplate = slot (Armor Chestplate)
+        , leggings = slot (Armor Leggings)
+        , boots = slot (Armor Boots)
+        }
+  where
+    slot s = Map.lookup s st.inventory.slots

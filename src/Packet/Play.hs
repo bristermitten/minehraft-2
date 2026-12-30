@@ -12,7 +12,8 @@ module Packet.Play (
 ) where
 
 import Data.Binary
-import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be)
+import Data.Binary.Get (getDoublebe, getFloatbe, getInt16be, getInt64be, getRemainingLazyByteString, getWord16be)
+import Item
 import Packet.Class
 import Packet.Types
 import Packet.Types.Entity (Hand, getEntityIdAsVarInt, getHand)
@@ -92,21 +93,6 @@ getAction =
         VarInt 6 -> pure StartFallFlying
         other -> fail $ "Unknown PlayerCommandAction " <> show other
 
-data ItemStack = ItemStack
-    { count :: Int
-    , item :: Item
-    }
-    deriving (Show)
-
-data Item = Item
-    {id :: VarInt, itemData :: ItemData}
-    deriving (Show)
-
-data ItemData
-    = EmptyItemData
-    | OtherItemData ByteString
-    deriving (Show)
-
 getItemData :: Get ItemData
 getItemData = do
     positiveCount <- get @VarInt
@@ -117,14 +103,14 @@ getItemData = do
             pure EmptyItemData
         else OtherItemData . toStrict <$> getRemainingLazyByteString
 
-getItemStack :: Get ItemStack
-getItemStack = do
-    count <- getVarIntAsInt
-    id <- get @VarInt
-    itemData <- getItemData
-    let item = Item id itemData
-    pure (ItemStack{..})
-
+getSlot :: Get (Maybe ItemStack)
+getSlot = do
+    VarInt count <- get @VarInt
+    if count <= 0
+        then pure Nothing
+        else do
+            VarInt rawId <- get @VarInt
+            Just . ItemStack (ItemId rawId) count <$> getItemData
 data BlockFace
     = Bottom
     | Top
@@ -169,7 +155,7 @@ instance Receive Play where
         | Attack EntityId
         | PlayerCommand {id :: EntityId, action :: PlayerCommandAction, actionData :: VarInt}
         | ContainerClose VarInt
-        | SetCreativeModeSlot Word16 ItemStack
+        | SetCreativeModeSlot Int16 (Maybe ItemStack)
         | SetCarriedItem Word16
         | UseItemOn
             { hand :: Hand
@@ -182,7 +168,7 @@ instance Receive Play where
             , worldBorderHit :: Bool
             , sequence :: VarInt
             }
-        | UseItem { hand :: Hand, sequence :: VarInt, yaw :: Float, pitch :: Float}
+        | UseItem {hand :: Hand, sequence :: VarInt, yaw :: Float, pitch :: Float}
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -207,7 +193,7 @@ instance Receive Play where
     getIncoming (VarInt 0x1) = Attack <$> getEntityIdAsVarInt
     getIncoming (VarInt 0x2A) = PlayerCommand <$> getEntityIdAsVarInt <*> getAction <*> get @VarInt
     getIncoming (VarInt 0x13) = ContainerClose <$> get @VarInt
-    getIncoming (VarInt 57) = SetCreativeModeSlot <$> getWord16be <*> getItemStack
+    getIncoming (VarInt 57) = SetCreativeModeSlot <$> getInt16be <*> getSlot
     getIncoming (VarInt 54) = SetCarriedItem <$> getWord16be
     getIncoming (VarInt 66) =
         UseItemOn
@@ -220,8 +206,8 @@ instance Receive Play where
             <*> get @Bool
             <*> get @Bool
             <*> get @VarInt
-    getIncoming (VarInt 0x43) = 
-        UseItem <$> getHand <*> get @VarInt <*> getFloatbe <*> getFloatbe 
+    getIncoming (VarInt 0x43) =
+        UseItem <$> getHand <*> get @VarInt <*> getFloatbe <*> getFloatbe
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet

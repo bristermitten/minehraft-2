@@ -3,6 +3,7 @@ module Player where
 import Connection
 import Control.Concurrent.STM.TBMQueue (TBMQueue, closeTBMQueue, tryWriteTBMQueue)
 import Data.Map.Strict qualified as Map
+import Inventory (emptyInventory)
 import Packet
 import Packet.Types (EntityId, GameProfile)
 import Player.State (PlayerState (..))
@@ -39,8 +40,8 @@ register gameProfile playerMap newPlayerId outbox = do
     yaw <- newTVar 0
     headYaw <- newTVar 0
     pitch <- newTVar 0
-    state <- newTVar (PlayerState{inputFlags = []})
-    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch state
+    playerState <- newTVar (PlayerState{inputFlags = [], inventory = emptyInventory})
+    let player = Player (PlayerId newPlayerId) outbox gameProfile position yaw headYaw pitch playerState
     modifyTVar' playerMap (Map.insert (PlayerId newPlayerId) player)
     pure player
 

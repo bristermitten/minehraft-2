@@ -9,6 +9,7 @@ newtype BiomeId = BiomeId Int32
 air :: BlockStateId
 air = BlockStateId 0
 
+stone :: BlockStateId
 stone = BlockStateId 1 -- will 1 be stone? who knows
 
 data ChunkPos

@@ -96,3 +96,5 @@ library
     Status
     Tags
     World
+    Inventory
+    Item
