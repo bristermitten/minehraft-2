@@ -182,6 +182,7 @@ instance Receive Play where
             , worldBorderHit :: Bool
             , sequence :: VarInt
             }
+        | UseItem { hand :: Hand, sequence :: VarInt, yaw :: Float, pitch :: Float}
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -219,6 +220,8 @@ instance Receive Play where
             <*> get @Bool
             <*> get @Bool
             <*> get @VarInt
+    getIncoming (VarInt 0x67) = 
+        UseItem <$> getHand <*> get @VarInt <*> getFloatbe <*> getFloatbe 
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet
