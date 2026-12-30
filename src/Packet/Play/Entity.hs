@@ -4,14 +4,20 @@ module Packet.Play.Entity (
     SpawnEntity (..),
     RemoveEntities (..),
     SetEntityMetadata (..),
+    EquipmentSlot (..),
+    SetEquipment (..),
 ) where
 
 import Data.Binary
 import Data.Binary.Put (putDoublebe)
+import Data.Bits ((.|.))
 import Data.UUID (UUID)
+import Inventory (ArmorSlot (..))
+import Item
 import Packet.Class
 import Packet.Play (Play)
 import Packet.Play.Metadata (EntityMetadata (..), putMetaEntry)
+import Packet.Play.Movement
 import Packet.Types
 import Prelude hiding (get, put)
 
@@ -72,3 +78,40 @@ instance Send SetEntityMetadata where
         for_ entries putMetaEntry
 
         putWord8 0xff -- end of array
+
+data SetEquipment = SetEquipment
+    { entityId :: EntityId
+    , equipment :: NonEmpty (EquipmentSlot, Maybe ItemStack)
+    }
+
+data EquipmentSlot
+    = EquipHand Hand
+    | EquipArmor ArmorSlot
+
+equipmentSlotId :: EquipmentSlot -> Word8
+equipmentSlotId (EquipHand MainHand) = 0
+equipmentSlotId (EquipHand OffHand) = 1
+equipmentSlotId (EquipArmor Boots) = 2
+equipmentSlotId (EquipArmor Leggings) = 3
+equipmentSlotId (EquipArmor Chestplate) = 4
+equipmentSlotId (EquipArmor Helmet) = 5
+
+putEquipmentSlot :: EquipmentSlot -> Put
+putEquipmentSlot = putWord8 . equipmentSlotId
+
+instance Send SetEquipment where
+    type SendState SetEquipment = Play
+
+    putPacket (SetEquipment{..}) = do
+        put (VarInt 0x68)
+        putEntityIdAsVarInt entityId
+
+        putEquipments equipment
+      where
+        putEquipments ((eSlot, slot) :| []) = do
+            putEquipmentSlot eSlot
+            putSlot slot
+        putEquipments ((eSlot, slot) :| (restH : restT)) = do
+            putWord8 (equipmentSlotId eSlot .|. 127)
+            putSlot slot
+            putEquipments (restH :| restT)

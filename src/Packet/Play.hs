@@ -93,24 +93,6 @@ getAction =
         VarInt 6 -> pure StartFallFlying
         other -> fail $ "Unknown PlayerCommandAction " <> show other
 
-getItemData :: Get ItemData
-getItemData = do
-    positiveCount <- get @VarInt
-    negativeCount <- get @VarInt
-
-    if positiveCount == VarInt 0 && negativeCount == VarInt 0
-        then
-            pure EmptyItemData
-        else OtherItemData . toStrict <$> getRemainingLazyByteString
-
-getSlot :: Get (Maybe ItemStack)
-getSlot = do
-    VarInt count <- get @VarInt
-    if count <= 0
-        then pure Nothing
-        else do
-            VarInt rawId <- get @VarInt
-            Just . ItemStack (ItemId rawId) count <$> getItemData
 data BlockFace
     = Bottom
     | Top

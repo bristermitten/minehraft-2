@@ -2,11 +2,11 @@
 
 module Player.State where
 
+import Data.Map qualified as Map
 import Inventory
-import Packet (EntityFlag (..), EntityMetadata (..), MetaEntry (..), MetaKey (..), Pose (..))
-import Packet.Play (PlayerInputType (..))
-import qualified Data.Map as Map
 import Item
+import Packet (EntityFlag (..), EntityMetadata (..), EquipmentSlot (..), Hand (..), MetaEntry (..), MetaKey (..), Pose (..))
+import Packet.Play (PlayerInputType (..))
 
 data PlayerState = PlayerState
     { inputFlags :: [PlayerInputType]
@@ -19,7 +19,6 @@ setSlot slot stack inv =
 
 selectHotbar :: HotbarSlot -> Inventory -> Inventory
 selectHotbar slot inv = inv{selectedSlot = slot}
-
 
 isSneaking :: PlayerState -> Bool
 isSneaking playerState = InputSneak `elem` playerState.inputFlags
@@ -42,7 +41,6 @@ appearanceToMetadata Appearance{..} =
         [ SharedFlags := flags
         , PoseKey := pose
         ]
-
 
 -- Public equipment view for the SetEquipment packet
 data Equipment = Equipment
@@ -67,3 +65,23 @@ equipment st =
         }
   where
     slot s = Map.lookup s st.inventory.slots
+
+equipmentSlots :: Equipment -> [(EquipmentSlot, Maybe ItemStack)]
+equipmentSlots eq =
+    [ (EquipHand MainHand, eq.mainHand)
+    , (EquipHand OffHand, eq.offHand)
+    , (EquipArmor Boots, eq.boots)
+    , (EquipArmor Leggings, eq.leggings)
+    , (EquipArmor Chestplate, eq.chestplate)
+    , (EquipArmor Helmet, eq.helmet)
+    ]
+
+diffEquipment :: Equipment -> Equipment -> [(EquipmentSlot, Maybe ItemStack)]
+diffEquipment old new =
+    [ (slot, newItem)
+    | ((slot, oldItem), (_, newItem)) <- zip (equipmentSlots old) (equipmentSlots new)
+    , oldItem /= newItem
+    ]
+
+occupiedEquipment :: Equipment -> [(EquipmentSlot, Maybe ItemStack)]
+occupiedEquipment = filter (isJust . snd) . equipmentSlots
