@@ -20,6 +20,7 @@ import Player.State
 import Player.Sync (modifyAndSync)
 import Server
 import World
+import World.Sync
 
 handlePacket :: (MonadIO m, MonadError Text m, MonadState PlayState m, MonadReader PlayEnv m) => Incoming Play -> m ()
 handlePacket = \case
@@ -101,10 +102,7 @@ handlePacket = \case
 
             case usedItem >>= (\stack -> Map.lookup stack.itemId playEnv.serverState.itemBlocks) of
                 Just blockState -> do
-                    setBlock playEnv.serverState.world targetPos blockState
-                    broadcastPacket
-                        playEnv.serverState.players
-                        (BlockUpdate targetPos blockState)
+                    setBlockAndSync playEnv.serverState.world playEnv.serverState.players targetPos blockState
                 Nothing -> logSTM playEnv.logger Warning ("Player used non-block item: " <> show usedItem)
 
             queuePacket playEnv.player (AcknowledgeBlockChange seqId)
@@ -112,8 +110,7 @@ handlePacket = \case
         playEnv <- ask
         atomically $ do
             when (actionStatus == StartDigging) $ do
-                setBlock playEnv.serverState.world location air
-                broadcastPacket playEnv.serverState.players (BlockUpdate location air)
+                setBlockAndSync playEnv.serverState.world playEnv.serverState.players location air
             queuePacket playEnv.player (AcknowledgeBlockChange actionSequence)
     packet -> do
         playEnv <- ask

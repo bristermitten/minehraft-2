@@ -1,7 +1,7 @@
 module Play.Join (
     onLeave,
     announce,
-    announceJoin
+    announceJoin,
 ) where
 
 import Packet (PlayerInfoRemove (PlayerInfoRemove), PlayerInfoUpdate (..), RemoveEntities (RemoveEntities), SpawnEntity (..), SystemChat (..))

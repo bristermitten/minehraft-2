@@ -12,7 +12,7 @@ module World (
     chunksAround,
     getChunk,
     emptyWorld,
-    setBlock,
+    setBlockInMemoryOnly,
 ) where
 
 import Data.Bits (Bits (..))
@@ -27,7 +27,7 @@ newtype BlockStateId = BlockStateId Int32 deriving stock (Eq)
 blockStateIdVarInt :: Iso' BlockStateId VarInt
 blockStateIdVarInt = iso (\(BlockStateId x) -> VarInt x) (\(VarInt x) -> BlockStateId x)
 
-newtype BiomeId = BiomeId Int32
+newtype BiomeId = BiomeId Int32 deriving newtype (Eq)
 
 air :: BlockStateId
 air = BlockStateId 0
@@ -52,8 +52,9 @@ data ChunkSection
         -- | overrides keyed by `y << 8 | z << 4 | x`
         (IntMap BlockStateId)
         BiomeId
+    deriving stock (Eq)
 
-newtype Chunk = Chunk [ChunkSection]
+newtype Chunk = Chunk [ChunkSection] deriving (Eq)
 
 emptyChunk :: BiomeId -> Chunk
 emptyChunk biome = Chunk (replicate 24 (FilledSection air biome))
@@ -105,32 +106,33 @@ getChunk World{..} pos = do
     chunks <- readTVar worldChunks
     pure $ fromMaybe (chunkWithFloor defaultBiome) (Map.lookup pos chunks)
 
-setSectionBlock :: Int -> BlockStateId -> ChunkSection -> ChunkSection
-setSectionBlock idx newBlock section = case section of
-    FilledSection base biome
-        | newBlock == base -> section
-        | otherwise -> SparseSection base (IntMap.singleton idx newBlock) biome
-    SparseSection base edits biome ->
-        let edits' =
-                if newBlock == base
-                    then IntMap.delete idx edits -- reset to original
-                    else IntMap.insert idx newBlock edits
-         in if IntMap.null edits'
-                then FilledSection base biome -- back to a basic section
-                else SparseSection base edits' biome
+setSectionBlock :: Int -> BlockStateId -> ChunkSection -> Maybe ChunkSection
+setSectionBlock idx newBlock section
+    | getSectionBlock idx section == newBlock = Nothing
+    | otherwise = Just $ case section of
+        FilledSection base biome ->
+            SparseSection base (IntMap.singleton idx newBlock) biome
+        SparseSection base edits biome ->
+            let edits' =
+                    if newBlock == base
+                        then IntMap.delete idx edits
+                        else IntMap.insert idx newBlock edits
+             in if IntMap.null edits'
+                    then FilledSection base biome -- no edits so back to original
+                    else SparseSection base edits' biome
 
-setChunkBlock :: Position -> BlockStateId -> Chunk -> Chunk
+setChunkBlock :: Position -> BlockStateId -> Chunk -> Maybe Chunk
 setChunkBlock pos newBlock (Chunk sections) =
     let sectionIdx = (pos.y + 64) `shiftR` 4
         localIdx = ((pos.y .&. 15) `shiftL` 8) .|. ((pos.z .&. 15) `shiftL` 4) .|. (pos.x .&. 15)
-     in Chunk (updateAt sectionIdx (setSectionBlock localIdx newBlock) sections)
+     in Chunk <$> updateAtM sectionIdx (setSectionBlock localIdx newBlock) sections
 
-updateAt :: Int -> (a -> a) -> [a] -> [a]
-updateAt _ _ [] = []
-updateAt i f (s : ss)
-    | i < 0 = s : ss
-    | i == 0 = f s : ss
-    | otherwise = s : updateAt (i - 1) f ss
+updateAtM :: Int -> (a -> Maybe a) -> [a] -> Maybe [a]
+updateAtM _ _ [] = Nothing
+updateAtM i f (s : ss)
+    | i < 0 = Nothing
+    | i == 0 = (: ss) <$> f s
+    | otherwise = (s :) <$> updateAtM (i - 1) f ss
 
 chunkPosOf :: Position -> ChunkPos
 chunkPosOf pos =
@@ -138,9 +140,18 @@ chunkPosOf pos =
         (lowBits Int32 (pos.x `shiftR` 4))
         (lowBits Int32 (pos.z `shiftR` 4))
 
-setBlock :: World -> Position -> BlockStateId -> STM ()
-setBlock (World chunksVar defaultBiome) pos blockState =
-    modifyTVar' chunksVar $
-        Map.alter
-            (Just . setChunkBlock pos blockState . fromMaybe (chunkWithFloor defaultBiome))
-            (chunkPosOf pos)
+getSectionBlock :: Int -> ChunkSection -> BlockStateId
+getSectionBlock _ (FilledSection base _) = base
+getSectionBlock idx (SparseSection base edits _) = IntMap.findWithDefault base idx edits
+
+-- | Update a block in the 'World', returning True if and only if the block actually changed
+setBlockInMemoryOnly :: World -> Position -> BlockStateId -> STM Bool
+setBlockInMemoryOnly (World chunksVar defaultBiome) pos blockState = do
+    chunks <- readTVar chunksVar
+    let chunkPos = chunkPosOf pos
+        chunk = fromMaybe (chunkWithFloor defaultBiome) (Map.lookup chunkPos chunks)
+    case setChunkBlock pos blockState chunk of
+        Nothing -> pure False
+        Just newChunk -> do
+            writeTVar chunksVar $! Map.insert chunkPos newChunk chunks
+            pure True
