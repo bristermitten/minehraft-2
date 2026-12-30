@@ -124,7 +124,7 @@ instance Send SetEquipment where
             putEquipmentSlot eSlot
             putSlot slot
         putEquipments ((eSlot, slot) :| (restH : restT)) = do
-            putWord8 (equipmentSlotId eSlot .|. 127)
+            putWord8 (equipmentSlotId eSlot .|. 0x80)
             putSlot slot
             putEquipments (restH :| restT)
 
