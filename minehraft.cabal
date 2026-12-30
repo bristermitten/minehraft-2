@@ -39,6 +39,7 @@ common shared
     DisambiguateRecordFields
     DuplicateRecordFields
     NoFieldSelectors
+    DerivingVia
     OverloadedRecordDot
     OverloadedStrings
     RecordWildCards

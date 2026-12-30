@@ -9,7 +9,7 @@ module Packet.Play (
     DeathLocation (..),
     PlayerInputType (..),
     SetMovementFlag (..),
-    PlayerActionStatus(..),
+    PlayerActionStatus (..),
     blockFaceOffsetPosition,
 ) where
 
@@ -19,6 +19,7 @@ import Item
 import Packet.Class
 import Packet.Types
 import Packet.Types.Entity (Hand, getEntityIdAsVarInt, getHand)
+import Packet.Types.Wire
 import Prelude hiding (get, put)
 
 -- | Type marker for the play phase
@@ -56,7 +57,7 @@ data PlayerInputType
     | InputJump
     | InputSneak
     | InputSprint
-    deriving (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Show, Enum, Bounded)
 
 instance BitMask PlayerInputType where
     maskId InputForward = 0x01
@@ -68,8 +69,7 @@ instance BitMask PlayerInputType where
     maskId InputSprint = 0x40
 
 data SetMovementFlag = OnGround | PushingAgainstWall
-    deriving
-        (Show, Enum, Bounded, Eq)
+    deriving stock (Show, Enum, Bounded, Eq)
 
 instance BitMask SetMovementFlag where
     maskId OnGround = 0x01
@@ -83,19 +83,8 @@ data PlayerCommandAction
     | StopRidingJump
     | OpenInventory
     | StartFallFlying
-    deriving (Show)
-
-getAction :: Get PlayerCommandAction
-getAction =
-    get @VarInt >>= \case
-        VarInt 0 -> pure StopSleeping
-        VarInt 1 -> pure StartSprinting
-        VarInt 2 -> pure StopSprinting
-        VarInt 3 -> pure StartRidingJump
-        VarInt 4 -> pure StopRidingJump
-        VarInt 5 -> pure OpenInventory
-        VarInt 6 -> pure StartFallFlying
-        other -> fail $ "Unknown PlayerCommandAction " <> show other
+    deriving stock (Show, Enum, Bounded)
+    deriving (Binary) via VarIntEnum PlayerCommandAction
 
 data BlockFace
     = Bottom
@@ -104,7 +93,8 @@ data BlockFace
     | South
     | West
     | East
-    deriving stock (Show)
+    deriving stock (Show, Enum, Bounded)
+    deriving (Binary) via VarIntEnum BlockFace
 
 blockFaceOffsetPosition :: BlockFace -> Position -> Position
 blockFaceOffsetPosition Bottom pos = pos{Packet.Types.y = pos.y - 1}
@@ -113,17 +103,6 @@ blockFaceOffsetPosition North pos = pos{Packet.Types.z = pos.z - 1}
 blockFaceOffsetPosition South pos = pos{Packet.Types.z = pos.z + 1}
 blockFaceOffsetPosition West pos = pos{Packet.Types.x = pos.x - 1}
 blockFaceOffsetPosition East pos = pos{Packet.Types.x = pos.x + 1}
-
-getBlockFace :: Get BlockFace
-getBlockFace =
-    get @VarInt >>= \case
-        VarInt 0 -> pure Bottom
-        VarInt 1 -> pure Top
-        VarInt 2 -> pure North
-        VarInt 3 -> pure South
-        VarInt 4 -> pure West
-        VarInt 5 -> pure East
-        other -> fail $ "Unknown BlockFace " <> show other
 
 data PlayerActionStatus
     = StartDigging
@@ -134,32 +113,8 @@ data PlayerActionStatus
     | ReleaseUseItem
     | SwapItemWithOffhand
     | Stab
-    deriving stock (Eq, Show)
-
-getPlayerActionStatus :: Get PlayerActionStatus
-getPlayerActionStatus =
-    get @VarInt >>= \case
-        VarInt 0 -> pure StartDigging
-        VarInt 1 -> pure CancelDigging
-        VarInt 2 -> pure FinishDigging
-        VarInt 3 -> pure DropItemStack
-        VarInt 4 -> pure DropSingleItem
-        VarInt 5 -> pure ReleaseUseItem
-        VarInt 6 -> pure SwapItemWithOffhand
-        VarInt 7 -> pure Stab
-        other -> fail $ "Unknown PlayerActionStatus " <> show other
-
--- Player Action sends BlockFace as a byte8 rather than VarInt
-getBlockFaceAsByte :: Get BlockFace
-getBlockFaceAsByte =
-    getWord8 >>= \case
-        0 -> pure Bottom
-        1 -> pure Top
-        2 -> pure North
-        3 -> pure South
-        4 -> pure West
-        5 -> pure East
-        other -> fail $ "Unknown BlockFace byte " <> show other
+    deriving stock (Eq, Show, Enum, Bounded)
+    deriving (Binary) via VarIntEnum PlayerActionStatus
 
 instance Receive Play where
     data Incoming Play
@@ -227,7 +182,7 @@ instance Receive Play where
     getIncoming (VarInt 0x21) = SetPlayerMovementFlags <$> fmap fromBitMask getWord8
     getIncoming (VarInt 0x1C) = KeepAliveSB <$> getInt64be
     getIncoming (VarInt 0x1) = Attack <$> getEntityIdAsVarInt
-    getIncoming (VarInt 0x2A) = PlayerCommand <$> getEntityIdAsVarInt <*> getAction <*> get @VarInt
+    getIncoming (VarInt 0x2A) = PlayerCommand <$> getEntityIdAsVarInt <*> get @PlayerCommandAction <*> get @VarInt
     getIncoming (VarInt 0x13) = ContainerClose <$> get @VarInt
     getIncoming (VarInt 57) = SetCreativeModeSlot <$> getInt16be <*> getSlot
     getIncoming (VarInt 54) = SetCarriedItem <$> getWord16be
@@ -235,7 +190,7 @@ instance Receive Play where
         UseItemOn
             <$> getHand
             <*> get @Position
-            <*> getBlockFace
+            <*> get @BlockFace
             <*> getFloatbe
             <*> getFloatbe
             <*> getFloatbe
@@ -250,8 +205,8 @@ instance Receive Play where
         pure (ChatMessage contents)
     getIncoming (VarInt 0x29) =
         PlayerAction
-            <$> getPlayerActionStatus
+            <$> get @PlayerActionStatus
             <*> get @Position
-            <*> getBlockFaceAsByte
+            <*> getWord8Enum @BlockFace
             <*> get @VarInt
     getIncoming packetId = UnknownPacketPlay packetId . toStrict <$> getRemainingLazyByteString

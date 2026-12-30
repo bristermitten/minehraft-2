@@ -15,21 +15,23 @@ module Packet.Types.Wire (
     countedMap,
     putCountedMap,
     putLengthedList,
+    VarIntEnum(..),
+    getWord8Enum
 ) where
 
 import Data.Binary
-import Data.Binary.Get (getByteString, getWord64be)
-import Data.Binary.Put (putByteString, putWord64be)
+import Data.Binary.Get (getByteString)
+import Data.Binary.Put (putByteString)
 import Data.Bits
 import Data.ByteString qualified as BS
+import Data.Data (typeRep)
 import Data.Map qualified as Map
 import Data.Text qualified as T
-import Data.UUID (UUID, fromWords64, toWords64)
 import Witch (into, tryInto, unsafeInto)
 import Prelude hiding (get, put)
 
 newtype VarInt = VarInt Int32
-    deriving stock  (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show)
 
 instance Binary VarInt where
     get = VarInt <$> go 0
@@ -136,3 +138,26 @@ putLengthedList :: (a -> Put) -> [a] -> Put
 putLengthedList putItem items = do
     put (VarInt (unsafeInto @Int32 (length items)))
     traverse_ putItem items
+
+getEnumFrom :: forall a. (Enum a, Bounded a, Typeable a) => Int -> Get a
+getEnumFrom n
+    | n >= fromEnum (minBound @a) && n <= fromEnum (maxBound @a) = pure (toEnum n)
+    | otherwise = fail ("Unknown " <> show (typeRep (Proxy @a)) <> ": " <> show n)
+
+getVarIntEnum :: forall a. (Enum a, Bounded a, Typeable a) => Get a
+getVarIntEnum = getVarIntAsInt >>= getEnumFrom
+
+getWord8Enum :: forall a. (Enum a, Bounded a, Typeable a) => Get a
+getWord8Enum = getWord8 >>= getEnumFrom . into @Int
+
+putVarIntEnum :: (Enum a, HasCallStack) => a -> Put
+putVarIntEnum = put . VarInt . unsafeInto @Int32 . fromEnum
+
+putWord8Enum :: (Enum a, HasCallStack) => a -> Put
+putWord8Enum = putWord8 . unsafeInto @Word8 . fromEnum
+
+newtype VarIntEnum a = VarIntEnum a
+
+instance (Enum a, Bounded a, Typeable a) => Binary (VarIntEnum a) where
+    put (VarIntEnum x) = putVarIntEnum x
+    get = VarIntEnum <$> getVarIntEnum
