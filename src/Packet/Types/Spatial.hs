@@ -24,7 +24,7 @@ data Position = Position
     , y :: Int
     , z :: Int
     }
-    deriving stock  (Show)
+    deriving stock (Show)
 
 encodePosition :: Position -> Int64
 encodePosition (Position{..}) =

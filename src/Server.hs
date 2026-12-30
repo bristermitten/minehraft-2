@@ -5,6 +5,7 @@ import Packet
 import Packet.Types (EntityId (..))
 import Player
 import World
+import Logging (Logger)
 
 data ServerState = ServerState
     { players :: PlayerRegistry
@@ -16,6 +17,7 @@ data ServerState = ServerState
     , playerEntity :: Int32
     , nextEntityId :: TVar EntityId
     -- ^ the contents of this TVar is guaranteed to be an _unused_ entity ID
+    , logger :: Logger
     }
 
 freshEntity :: ServerState -> STM EntityId

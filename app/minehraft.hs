@@ -3,11 +3,13 @@
 module Main (main) where
 
 import Blocks
+import Colog
 import Connection
 import Control.Concurrent
-import Control.Concurrent.Async (concurrently_)
+import Control.Concurrent.Async (concurrently_, withAsync)
 import Control.Concurrent.STM.TBMQueue
 import Data.List (elemIndex)
+import Logging (drainLogQueue, withLogger)
 import Login (serveConfiguration, serveLogin)
 import Network.Socket (Family (..), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), accept, bind, close, defaultProtocol, listen, setSocketOption, socket, tupleToHostAddress)
 import Network.Socket.ByteString qualified as Socket
@@ -23,7 +25,7 @@ import Witch
 import World
 
 main :: IO ()
-main = do
+main = withLogger Debug $ \logger -> do
     registries <-
         runExceptT (loadRegistries "./vanilla-server/vanilla/data") >>= \case
             Left err -> die $ "Could not load registries: " <> show err
@@ -53,6 +55,7 @@ main = do
 
     playerRegistry <- newPlayerRegistry
     firstEntityId <- newTVarIO (EntityId 1)
+
     let initialServerState =
             ServerState
                 playerRegistry
@@ -62,6 +65,7 @@ main = do
                 plains
                 playerEntityId
                 firstEntityId
+                logger
 
     setSocketOption listener ReuseAddr 1
     bind listener (SockAddrInet 25565 (tupleToHostAddress (127, 0, 0, 1)))
@@ -84,7 +88,7 @@ serve statusResponseToSend serverState client = do
                     handshake conn >>= \case
                         (SwitchToStatus _ statusConn) -> serveStatus statusResponseToSend statusConn
                         (SwitchToLogin _ loginConn) -> do
-                            (profile, configConn) <- serveLogin loginConn
+                            (profile, configConn) <- serveLogin loginConn serverState.logger
                             playConn <- serveConfiguration serverState configConn
                             servePlay serverState outbox profile playConn
             whenLeft_ result (\err -> putStrLn ("Connection failed: " <> show err))
@@ -116,3 +120,8 @@ findEntityType name tags = do
     playerIdentifier <- mkIdentifier name
     entityType <- mkIdentifier "minecraft:entity_type"
     entryId entityType playerIdentifier tags
+
+loggingBackend :: LogAction IO Message
+loggingBackend =
+    filterBySeverity Info msgSeverity $
+        cmap fmtMessage logTextStdout

@@ -8,7 +8,7 @@ module Packet.Play.Entity (
     SetEquipment (..),
     SetContainerContent (..),
     WindowId (..),
-    SetHeldSlot(..)
+    SetHeldSlot (..),
 ) where
 
 import Data.Binary (Binary (put), Put, putWord8)

@@ -7,6 +7,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM.TBMQueue
 import Control.Exception (bracket)
 import Control.Monad.Error.Class
+import Logging (withPrefix, logIO)
 import Packet (GameEvent (..), GameMode (..), Play, SendLogin (..), SetCenterChunk (..), SyncPlayerPosition (..))
 import Packet.Chunk (chunkData)
 import Packet.Types
@@ -17,6 +18,7 @@ import Play.KeepAlive
 import Player
 import Server
 import World
+import Colog
 
 servePlay :: (MonadIO m, MonadError Text m) => ServerState -> TBMQueue ByteString -> GameProfile -> Connection Play -> m ()
 servePlay serverState outbox profile conn = do
@@ -24,6 +26,8 @@ servePlay serverState outbox profile conn = do
     dimensions <- maybe (throwError "Malformed dimensions") pure (counted [dimensionName])
 
     entityId <- atomically (freshEntity serverState)
+
+    let playerLogger = withPrefix (gameProfileName profile) serverState.logger
 
     let loginPacket =
             SendLogin
@@ -82,8 +86,8 @@ servePlay serverState outbox profile conn = do
                 (atomically (onJoin profile serverState entityId outbox))
                 (atomically . onLeave serverState)
             $ \player -> do
-                putStrLn $ "Entering playLoop for " <> show (player.playerId, player.gameProfile)
-                let playEnv = PlayEnv conn pending serverState player
+                logIO playerLogger Info "Entering playLoop"
+                let playEnv = PlayEnv conn pending serverState player playerLogger
                 race
                     (runExceptT (runReaderT (ticker 0) playEnv))
                     (runExceptT (runReaderT (evalStateT playLoop initialPlayState) playEnv))

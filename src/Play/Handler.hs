@@ -2,11 +2,13 @@ module Play.Handler (
     handlePacket,
 ) where
 
+import Colog
 import Control.Monad.Error.Class
 import Data.Bits (Bits (..))
 import Data.Map qualified as Map
 import Inventory
 import Item
+import Logging (logIO, logSTM)
 import Packet (AcknowledgeBlockChange (..), BlockUpdate (..), Hand (..), Incoming (..), Play, PlayerActionStatus (..), PositionPath (..), SetCenterChunk (..), SetHeadRotation (SetHeadRotation), SetMovementFlag (OnGround), SwingAnimation (SwingAnimation), SwingAnimationType (SwingWhack), TeleportEntity (..), UnloadChunk (..), blockFaceOffsetPosition)
 import Packet.Chunk (chunkData)
 import Packet.Types
@@ -99,7 +101,8 @@ handlePacket = \case
 
             case usedItem >>= (\stack -> Map.lookup stack.itemId playEnv.serverState.itemBlocks) of
                 Just blockState -> broadcastPacket playEnv.serverState.players (BlockUpdate targetPos blockState)
-                Nothing -> pure () -- it might not be a placeable item e.g. a weapon
+                Nothing -> logSTM playEnv.logger Warning ("Player used non-block item: " <> show usedItem)
+
             queuePacket playEnv.player (AcknowledgeBlockChange seqId)
     PlayerAction{actionStatus, location, actionSequence} -> do
         playEnv <- ask
@@ -107,7 +110,9 @@ handlePacket = \case
             when (actionStatus == StartDigging) $
                 broadcastPacket playEnv.serverState.players (BlockUpdate location air)
             queuePacket playEnv.player (AcknowledgeBlockChange actionSequence)
-    packet -> print packet
+    packet -> do
+        playEnv <- ask
+        logIO playEnv.logger Warning ("Unhandled packet " <> show packet)
   where
     broadcastNewMovement onGround = do
         playEnv <- ask

@@ -13,7 +13,7 @@ data PlayerState = PlayerState
     , position :: PlayerPosition
     , inventory :: Inventory
     }
-    deriving stock  (Show)
+    deriving stock (Show)
 
 data PlayerPosition = PlayerPosition
     { x :: Double
@@ -23,7 +23,7 @@ data PlayerPosition = PlayerPosition
     , headYaw :: Float
     , pitch :: Float
     }
-    deriving stock  (Eq, Show, Generic)
+    deriving stock (Eq, Show, Generic)
 
 setSlot :: InventorySlot -> Maybe ItemStack -> Inventory -> Inventory
 setSlot slot stack inv =

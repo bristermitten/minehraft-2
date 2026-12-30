@@ -39,7 +39,7 @@ instance Receive Configuration where
         | KnownPacksReply [KnownPack]
         | AcknowledgeFinishConfiguration
         | UnknownPacket VarInt ByteString
-        deriving stock  (Show)
+        deriving stock (Show)
     getIncoming (VarInt 0x2) = ConfigurationPluginMessageSB <$> getPluginMessage
     getIncoming (VarInt 0x3) = pure AcknowledgeFinishConfiguration
     getIncoming (VarInt 0x7) = KnownPacksReply <$> getKnownPacks
@@ -54,7 +54,7 @@ data KnownPack
         McString
         -- | version
         McString
-    deriving stock  (Eq, Show)
+    deriving stock (Eq, Show)
 
 knownPack :: Text -> Text -> Text -> Maybe KnownPack
 knownPack namespace packId version =

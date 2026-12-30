@@ -8,6 +8,7 @@ module Play.Env (
 
 import Connection
 import Control.Monad.Error.Class
+import Logging
 import Packet (DisconnectPlayer (..), Incoming, Play, Send (SendState))
 import Packet.Types
 import Player
@@ -26,6 +27,7 @@ data PlayEnv = PlayEnv
     , pendingKeepAlive :: TVar (Maybe Int64)
     , serverState :: ServerState
     , player :: Player
+    , logger :: Logger
     }
 
 kickClient :: (MonadIO m, MonadError Text m, MonadReader PlayEnv m) => Text -> m Void

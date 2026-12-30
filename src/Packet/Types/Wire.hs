@@ -15,8 +15,8 @@ module Packet.Types.Wire (
     countedMap,
     putCountedMap,
     putLengthedList,
-    VarIntEnum(..),
-    getWord8Enum
+    VarIntEnum (..),
+    getWord8Enum,
 ) where
 
 import Data.Binary

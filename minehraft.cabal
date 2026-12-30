@@ -21,6 +21,7 @@ common shared
     , binary
     , bytestring
     , containers
+    , co-log
     , directory
     , filepath
     , generic-optics
@@ -36,10 +37,10 @@ common shared
 
   default-language:   GHC2024
   default-extensions:
+    DerivingVia
     DisambiguateRecordFields
     DuplicateRecordFields
     NoFieldSelectors
-    DerivingVia
     OverloadedRecordDot
     OverloadedStrings
     RecordWildCards
@@ -68,9 +69,11 @@ library
   import:          shared
   hs-source-dirs:  src/
   exposed-modules:
+    Blocks
     Connection
     Inventory
     Item
+    Logging
     Login
     Packet
     Packet.Chunk
@@ -108,4 +111,3 @@ library
     Status
     Tags
     World
-    Blocks
