@@ -15,7 +15,7 @@ import Data.Binary
 import Data.Binary.Get (getDoublebe, getFloatbe, getInt64be, getRemainingLazyByteString, getWord16be)
 import Packet.Class
 import Packet.Types
-import Packet.Types.Entity (getEntityIdAsVarInt)
+import Packet.Types.Entity (Hand, getEntityIdAsVarInt, getHand)
 import Prelude hiding (get, put)
 
 -- | Type marker for the play phase
@@ -115,8 +115,7 @@ getItemData = do
     if positiveCount == VarInt 0 && negativeCount == VarInt 0
         then
             pure EmptyItemData
-        else do
-            OtherItemData . toStrict <$> getRemainingLazyByteString
+        else OtherItemData . toStrict <$> getRemainingLazyByteString
 
 getItemStack :: Get ItemStack
 getItemStack = do
@@ -125,6 +124,26 @@ getItemStack = do
     itemData <- getItemData
     let item = Item id itemData
     pure (ItemStack{..})
+
+data BlockFace
+    = Bottom
+    | Top
+    | North
+    | South
+    | West
+    | East
+    deriving (Show)
+
+getBlockFace :: Get BlockFace
+getBlockFace =
+    get @VarInt >>= \case
+        VarInt 0 -> pure Bottom
+        VarInt 1 -> pure Top
+        VarInt 2 -> pure North
+        VarInt 3 -> pure South
+        VarInt 4 -> pure West
+        VarInt 5 -> pure East
+        other -> fail $ "Unknown BlockFace " <> show other
 
 instance Receive Play where
     data Incoming Play
@@ -152,6 +171,17 @@ instance Receive Play where
         | ContainerClose VarInt
         | SetCreativeModeSlot Word16 ItemStack
         | SetCarriedItem Word16
+        | UseItemOn
+            { hand :: Hand
+            , location :: Position
+            , face :: BlockFace
+            , cursorX :: Float
+            , cursorY :: Float
+            , cursorZ :: Float
+            , insideBlock :: Bool
+            , worldBorderHit :: Bool
+            , sequence :: VarInt
+            }
         | UnknownPacketPlay VarInt ByteString
         deriving (Show)
 
@@ -178,6 +208,17 @@ instance Receive Play where
     getIncoming (VarInt 0x13) = ContainerClose <$> get @VarInt
     getIncoming (VarInt 57) = SetCreativeModeSlot <$> getWord16be <*> getItemStack
     getIncoming (VarInt 54) = SetCarriedItem <$> getWord16be
+    getIncoming (VarInt 66) =
+        UseItemOn
+            <$> getHand
+            <*> get @Position
+            <*> getBlockFace
+            <*> getFloatbe
+            <*> getFloatbe
+            <*> getFloatbe
+            <*> get @Bool
+            <*> get @Bool
+            <*> get @VarInt
     getIncoming (VarInt 0x9) = do
         contents <- getString 256
         _rest <- getRemainingLazyByteString -- dont care about this yet

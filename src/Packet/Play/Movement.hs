@@ -17,6 +17,7 @@ import Packet.Class
 import Packet.Play (Play)
 import Packet.Types
 import Prelude hiding (get, put)
+import Packet.Types.Entity
 
 data SyncPlayerPosition = SyncPlayerPosition
     { teleportId :: VarInt
@@ -122,12 +123,6 @@ data SwingAnimation = SwingAnimation
     , duration :: VarInt
     }
 
-data Hand = MainHand | OffHand
-
-handVal :: Hand -> VarInt
-handVal MainHand = VarInt 0
-handVal OffHand = VarInt 1
-
 data SwingAnimationType = None | Whack | Stab
 
 animationTypeVal :: SwingAnimationType -> VarInt
@@ -141,6 +136,6 @@ instance Send SwingAnimation where
     putPacket SwingAnimation{..} = do
         put (VarInt 0x7B)
         putEntityIdAsVarInt entityId
-        put (handVal hand)
+        putHand hand
         put (animationTypeVal animationType)
         put duration
